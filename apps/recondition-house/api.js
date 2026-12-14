@@ -133,6 +133,7 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         let open = false;
         try {
           await client.query("BEGIN"); open = true;
+          await client.query("SELECT pg_advisory_xact_lock(hashtext('recondition-house-initial-setup'))");
           const existing = await client.query("SELECT id FROM tenants LIMIT 1");
           if (existing.rows.length) {
             await client.query("ROLLBACK"); open = false;
@@ -219,9 +220,13 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
       }
       return json(res, 404, { error: "API route not found", code: "NOT_FOUND" }), true;
     } catch (error) {
-      const status = Number.isInteger(error.statusCode) ? error.statusCode : 500;
+      let status = Number.isInteger(error.statusCode) ? error.statusCode : 500;
+      let code = error.code || "INTERNAL_ERROR";
+      let message = status >= 500 ? "Internal server error" : error.message;
+      if (error.code === "23505") { status = 409; code = "DUPLICATE_RECORD"; message = "A record with this unique identifier already exists."; }
+      else if (error.code === "23503" || error.code === "23514") { status = 422; code = "DATA_CONSTRAINT"; message = "The submitted data does not satisfy a business rule."; }
       if (status >= 500) console.error("Recondition House API error:", error);
-      json(res, status, { error: status >= 500 ? "Internal server error" : error.message, code: error.code || "INTERNAL_ERROR" });
+      json(res, status, { error: message, code });
       return true;
     }
   };
