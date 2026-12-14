@@ -1,0 +1,94 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { randomUUID, randomBytes, scryptSync } from "node:crypto";
+import { Pool } from "pg";
+import { createApiHandler } from "../api.js";
+
+const adminPool = new Pool({
+  host: process.env.PGHOST || "127.0.0.1",
+  port: Number(process.env.PGPORT || 5432),
+  user: process.env.PGUSER || "postgres",
+  password: process.env.PGPASSWORD || "postgres",
+  database: process.env.PGDATABASE || "recondition_test"
+});
+const appPool = new Pool({
+  host: process.env.PGHOST || "127.0.0.1",
+  port: Number(process.env.PGPORT || 5432),
+  user: "recondition_app",
+  password: "ci-only-password",
+  database: process.env.PGDATABASE || "recondition_test"
+});
+
+test("authenticated API persists and sells a vehicle through non-owner RLS role", async t => {
+  const tenantId = randomUUID();
+  const branchId = randomUUID();
+  const userId = randomUUID();
+  const slug = "api-" + randomUUID().slice(0, 8);
+  const email = slug + "@example.test";
+  const password = "correct-horse-battery-staple";
+  const salt = randomBytes(16);
+  const passwordHash = "scrypt:" + salt.toString("hex") + ":" +
+    scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString("hex");
+
+  await adminPool.query("INSERT INTO tenants (id,legal_name,slug) VALUES ($1,$2,$3)", [tenantId,"API Integration Tenant",slug]);
+  await adminPool.query("INSERT INTO branches (id,tenant_id,code,name) VALUES ($1,$2,'MAIN','Main Branch')", [branchId,tenantId]);
+  await adminPool.query("INSERT INTO users (id,email,password_hash,display_name) VALUES ($1,$2,$3,'Integration Owner')", [userId,email,passwordHash]);
+  await adminPool.query("INSERT INTO memberships (tenant_id,user_id,branch_id,role) VALUES ($1,$2,$3,'OWNER')", [tenantId,userId,branchId]);
+
+  const handler = createApiHandler({ pool: appPool, secureCookies: false });
+  const server = createServer(async (req,res) => {
+    const handled = await handler(req,res);
+    if (!handled) { res.writeHead(404); res.end(); }
+  });
+  await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
+  const base = "http://127.0.0.1:" + server.address().port;
+  try {
+    const login = await fetch(base + "/api/auth/login", {
+      method:"POST", headers:{"content-type":"application/json"},
+      body:JSON.stringify({email,password})
+    });
+    assert.equal(login.status,200);
+    const cookie = login.headers.get("set-cookie")?.split(";")[0];
+    assert.ok(cookie);
+
+    const created = await fetch(base + "/api/assets", {
+      method:"POST", headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({type:"MOTORCYCLE",title:"Integration Honda",make:"Honda",model:"Shine",purchaseCostMinor:123450,currency:"NPR"})
+    });
+    assert.equal(created.status,201,await created.text());
+    const createdBody = await created.json();
+    const assetId = createdBody.asset.id;
+    assert.ok(assetId);
+
+    const listed = await fetch(base + "/api/assets",{headers:{cookie}});
+    assert.equal(listed.status,200);
+    assert.equal((await listed.json()).assets.length,1);
+
+    const sold = await fetch(base + "/api/assets/"+assetId+"/sell",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({salePriceMinor:150000,buyerName:"Test Buyer",idempotencyKey:"api-sale-"+randomUUID()})
+    });
+    assert.equal(sold.status,200,await sold.text());
+    const saleBody = await sold.json();
+    assert.equal(Number(saleBody.sale.profitMinor),26550);
+
+    const finalList = await fetch(base + "/api/assets",{headers:{cookie}});
+    const finalAssets = (await finalList.json()).assets;
+    assert.equal(finalAssets[0].status,"SOLD");
+
+    const audit = await adminPool.query("SELECT count(*)::int AS count FROM audit_log WHERE tenant_id=$1", [tenantId]);
+    const movements = await adminPool.query("SELECT count(*)::int AS count FROM inventory_movements WHERE tenant_id=$1", [tenantId]);
+    assert.equal(audit.rows[0].count,2);
+    assert.equal(movements.rows[0].count,2);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await adminPool.query("DELETE FROM tenants WHERE id=$1",[tenantId]);
+    await adminPool.query("DELETE FROM users WHERE id=$1",[userId]);
+  }
+});
+
+test.after(async () => {
+  await appPool.end();
+  await adminPool.end();
+});
