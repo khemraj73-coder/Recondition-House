@@ -242,6 +242,12 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         json(res, 201, { asset });
         return true;
       }
+      if (req.method === "POST" && path === "/api/branches") {
+        if (!["OWNER","ADMIN"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        const branch = await repository.createBranch(context, await readBody(req));
+        json(res, 201, { branch });
+        return true;
+      }
       if (req.method === "GET" && path === "/api/helmets") {
         json(res, 200, { helmets: await repository.listHelmetStock(context) });
         return true;
