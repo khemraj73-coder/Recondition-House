@@ -7,7 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test packages/recondition-house-domain/test/*.test.js",
+    "test": "node --test packages/recondition-house-domain/test/*.test.js apps/recondition-house/test/*.test.js",
     "dev": "node apps/recondition-house/server.js",
     "start": "node apps/recondition-house/server.js"
   },
