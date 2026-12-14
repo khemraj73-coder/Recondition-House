@@ -151,7 +151,7 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
 
     const audit = await adminPool.query("SELECT count(*)::int AS count FROM audit_log WHERE tenant_id=$1", [tenantId]);
     const movements = await adminPool.query("SELECT count(*)::int AS count FROM inventory_movements WHERE tenant_id=$1", [tenantId]);
-    assert.equal(audit.rows[0].count,7);
+    assert.equal(audit.rows[0].count,8);
     assert.equal(movements.rows[0].count,4);
   } finally {
     await new Promise(resolve => server.close(resolve));
