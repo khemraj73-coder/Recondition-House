@@ -27,4 +27,7 @@ test("Recondition House preview includes persistent Nepali and English localizat
   assert.match(html, /"Dashboard":"ड्यासबोर्ड"/);
   assert.match(html, /"Vehicle type":"सवारीको प्रकार"/);
   assert.match(html, /createTreeWalker/);
+  assert.match(html, /toLocaleString\("ne-NP"\)/);
+  assert.match(html, /कृपया तलबसम्बन्धी सही विवरण राख्नुहोस्।/);
+  assert.match(html, /document.title=ne\?/);
 });
