@@ -56,8 +56,9 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
       method:"POST", headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({type:"MOTORCYCLE",title:"Integration Honda",make:"Honda",model:"Shine",purchaseCostMinor:123450,currency:"NPR"})
     });
-    assert.equal(created.status,201,await created.text());
-    const createdBody = await created.json();
+    const createdText = await created.text();
+    assert.equal(created.status,201,createdText);
+    const createdBody = JSON.parse(createdText);
     const assetId = createdBody.asset.id;
     assert.ok(assetId);
 
@@ -69,8 +70,9 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
       method:"POST",headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({salePriceMinor:150000,buyerName:"Test Buyer",idempotencyKey:"api-sale-"+randomUUID()})
     });
-    assert.equal(sold.status,200,await sold.text());
-    const saleBody = await sold.json();
+    const soldText = await sold.text();
+    assert.equal(sold.status,200,soldText);
+    const saleBody = JSON.parse(soldText);
     assert.equal(Number(saleBody.sale.profitMinor),26550);
 
     const finalList = await fetch(base + "/api/assets",{headers:{cookie}});
