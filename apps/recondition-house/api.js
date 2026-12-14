@@ -329,6 +329,14 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         json(res, 201, { payment });
         return true;
       }
+      const refundMatch = path.match(/^\/api\/finance\/sales\/([0-9a-f-]{36})\/refunds$/i);
+      if (req.method === "POST" && refundMatch) {
+        if (!["OWNER","ADMIN","MANAGER","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        const body = await readBody(req);
+        const refund = await repository.recordSaleRefund(context, { ...body, saleId: refundMatch[1] });
+        json(res, 201, { refund });
+        return true;
+      }
       if (req.method === "GET" && path === "/api/finance/cashbook") {
         if (!["OWNER","ADMIN","MANAGER","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
         json(res, 200, { entries: await repository.listCashbook(context) });
