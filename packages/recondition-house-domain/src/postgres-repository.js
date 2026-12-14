@@ -500,10 +500,10 @@ export class PostgresReconditionHouseRepository {
     return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
       if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
       const result = await client.query(
-        `SELECT s.id, s.sale_number, s.buyer_name, s.currency, s.total_minor,
-                s.paid_minor, s.total_minor-s.paid_minor AS due_minor,
+        `SELECT s.id, s.sale_number, s.buyer_name, c.full_name AS customer_name, s.customer_id,
+                s.currency, s.total_minor, s.paid_minor, s.total_minor-s.paid_minor AS due_minor,
                 s.status, s.created_at
-           FROM sales s
+           FROM sales s LEFT JOIN customers c ON c.tenant_id=s.tenant_id AND c.id=s.customer_id
           WHERE s.tenant_id=$1 AND s.branch_id=$2
           ORDER BY s.created_at DESC LIMIT 500`,
         [tenantId, branchId]);
