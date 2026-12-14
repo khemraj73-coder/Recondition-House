@@ -210,6 +210,59 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         json(res, 201, { asset });
         return true;
       }
+      if (req.method === "GET" && path === "/api/helmets") {
+        json(res, 200, { helmets: await repository.listHelmetStock(context) });
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/helmets") {
+        if (!["OWNER","ADMIN","MANAGER"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 201, { helmet: await repository.receiveHelmetStock(context, await readBody(req)) });
+        return true;
+      }
+      const helmetSaleMatch = path.match(/^\\/api\\/helmets\\/([A-Za-z0-9._-]{1,80})\\/sell$/);
+      if (req.method === "POST" && helmetSaleMatch) {
+        if (!["OWNER","ADMIN","MANAGER","SALES"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        const body = await readBody(req);
+        json(res, 200, { sale: await repository.sellHelmetStock(context, { ...body, sku: decodeURIComponent(helmetSaleMatch[1]) }) });
+        return true;
+      }
+      const repairMatch = path.match(/^\\/api\\/assets\\/([0-9a-f-]{36})\\/repairs$/i);
+      if (req.method === "POST" && repairMatch) {
+        if (!["OWNER","ADMIN","MANAGER","MECHANIC"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        const body = await readBody(req);
+        json(res, 201, { repair: await repository.addRepairExpense(context, { ...body, assetId: repairMatch[1] }) });
+        return true;
+      }
+      if (req.method === "GET" && path === "/api/staff") {
+        if (!["OWNER","ADMIN","MANAGER","HR","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 200, { staff: await repository.listStaff(context) });
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/staff") {
+        if (!["OWNER","ADMIN","MANAGER","HR"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 201, { staff: await repository.addStaff(context, await readBody(req)) });
+        return true;
+      }
+      if (req.method === "GET" && path === "/api/attendance") {
+        if (!["OWNER","ADMIN","MANAGER","HR"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 200, { attendance: await repository.listAttendance(context) });
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/attendance") {
+        if (!["OWNER","ADMIN","MANAGER","HR"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 201, { attendance: await repository.recordAttendance(context, await readBody(req)) });
+        return true;
+      }
+      if (req.method === "GET" && path === "/api/payroll") {
+        if (!["OWNER","ADMIN","MANAGER","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 200, { payroll: await repository.listPayroll(context) });
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/payroll") {
+        if (!["OWNER","ADMIN","MANAGER","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 201, { payroll: await repository.createPayrollDraft(context, await readBody(req)) });
+        return true;
+      }
       const sellMatch = path.match(/^\/api\/assets\/([0-9a-f-]{36})\/sell$/i);
       if (req.method === "POST" && sellMatch) {
         if (!["OWNER","ADMIN","MANAGER","SALES"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
