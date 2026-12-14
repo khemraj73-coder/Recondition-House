@@ -21,7 +21,8 @@ ON CONFLICT (id) DO NOTHING;
 
 GRANT USAGE ON SCHEMA public TO recondition_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON branches, assets, helmet_skus, staff, attendance,
- payroll_drafts, sales, sale_lines, inventory_movements, audit_log, sessions TO recondition_app;
+ payroll_drafts, sales, sale_lines, inventory_movements, audit_log, sessions,
+ sale_payments, cashbook_entries TO recondition_app;
 GRANT SELECT, INSERT ON tenants, branches, users, memberships TO recondition_app;
 GRANT EXECUTE ON FUNCTION auth_memberships_for_user(uuid) TO recondition_app;
 
