@@ -48,6 +48,8 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/002_sales_idempotency_fingerprint.sql
       - name: Apply persistent sessions migration
         run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/003_persistent_sessions.sql
+      - name: Apply finance payments and cashbook migration
+        run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/004_finance_payments_cashbook.sql
       - name: Verify tenant isolation with non-owner database role
         run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/test/postgres-rls.integration.sql
       - name: Verify authenticated API against PostgreSQL as non-owner role
