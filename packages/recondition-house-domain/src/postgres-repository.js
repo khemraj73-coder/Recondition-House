@@ -184,4 +184,248 @@ export class PostgresReconditionHouseRepository {
       return { ...sale, assetId, totalCostMinor, profitMinor: salePriceMinor - totalCostMinor, replayed: false };
     });
   }
+
+  async listHelmetStock(context) {
+    const branchId = branchFrom(context);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `SELECT id, sku, name, brand, size, color, quantity, unit_cost_minor,
+                unit_price_minor, currency, is_active, created_at
+           FROM helmet_skus WHERE tenant_id=$1 AND branch_id=$2
+          ORDER BY sku LIMIT 1000`, [tenantId, branchId]);
+      return result.rows;
+    });
+  }
+
+  async receiveHelmetStock(context, input = {}) {
+    const branchId = branchFrom(context);
+    const sku = required(input.sku, "sku").toUpperCase();
+    const name = required(input.name, "name");
+    const quantity = input.quantity;
+    if (!Number.isSafeInteger(quantity) || quantity < 1) throw fail("INVALID_QUANTITY", "quantity must be a positive safe integer");
+    const unitCostMinor = money(input.unitCostMinor, "unitCostMinor");
+    const unitPriceMinor = money(input.unitPriceMinor, "unitPriceMinor");
+    const currencyCode = currency(input.currency);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `INSERT INTO helmet_skus
+          (tenant_id, branch_id, sku, name, quantity, unit_cost_minor, unit_price_minor, currency)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT (tenant_id, branch_id, sku) DO UPDATE
+           SET name=EXCLUDED.name, quantity=helmet_skus.quantity + EXCLUDED.quantity,
+               unit_cost_minor=EXCLUDED.unit_cost_minor, unit_price_minor=EXCLUDED.unit_price_minor
+           WHERE helmet_skus.currency=EXCLUDED.currency AND helmet_skus.is_active=true
+         RETURNING id, sku, name, quantity, unit_cost_minor, unit_price_minor, currency`,
+        [tenantId, branchId, sku, name, quantity, unitCostMinor, unitPriceMinor, currencyCode]);
+      if (!result.rows[0]) throw fail("SKU_CURRENCY_MISMATCH", "Existing SKU currency differs or SKU is inactive", 409);
+      const product = result.rows[0];
+      await client.query(
+        `INSERT INTO inventory_movements
+          (tenant_id, branch_id, helmet_sku_id, movement_type, quantity_delta, reference)
+         VALUES ($1,$2,$3,'RECEIPT',$4,$5)`,
+        [tenantId, branchId, product.id, quantity, "HELMET_STOCK_RECEIPT"]);
+      await client.query(
+        `INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1,$2,'HELMET_STOCK_RECEIVED','HELMET_SKU',$3,$4::jsonb)`,
+        [tenantId, userId, product.id, JSON.stringify({ sku, quantity, unitCostMinor, unitPriceMinor, currency: currencyCode })]);
+      return product;
+    });
+  }
+
+  async sellHelmetStock(context, input = {}) {
+    const branchId = branchFrom(context);
+    const sku = required(input.sku, "sku").toUpperCase();
+    const quantity = input.quantity;
+    if (!Number.isSafeInteger(quantity) || quantity < 1) throw fail("INVALID_QUANTITY", "quantity must be a positive safe integer");
+    const idempotencyKey = required(input.idempotencyKey, "idempotencyKey");
+    const buyerName = String(input.buyerName || "").trim();
+    const fingerprint = JSON.stringify({ operation: "HELMET_SALE", sku, quantity, buyerName });
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenantId + ":" + idempotencyKey]);
+      const prior = await client.query(
+        "SELECT id, idempotency_fingerprint, sale_number, total_minor, currency, created_at FROM sales WHERE tenant_id=$1 AND idempotency_key=$2 LIMIT 1",
+        [tenantId, idempotencyKey]);
+      if (prior.rows[0]) {
+        if (prior.rows[0].idempotency_fingerprint !== fingerprint) throw fail("IDEMPOTENCY_CONFLICT", "Idempotency key was already used for a different sale", 409);
+        return { ...prior.rows[0], replayed: true };
+      }
+      const found = await client.query(
+        `SELECT id, name, quantity, unit_cost_minor, unit_price_minor, currency
+           FROM helmet_skus WHERE tenant_id=$1 AND branch_id=$2 AND sku=$3 AND is_active=true FOR UPDATE`,
+        [tenantId, branchId, sku]);
+      const product = found.rows[0];
+      if (!product) throw fail("SKU_NOT_FOUND", "Helmet SKU not found", 404);
+      if (Number(product.quantity) < quantity) throw fail("INSUFFICIENT_STOCK", "Not enough helmet stock", 409);
+      const totalMinor = Number(product.unit_price_minor) * quantity;
+      const costMinor = Number(product.unit_cost_minor) * quantity;
+      if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(costMinor)) throw fail("AMOUNT_OVERFLOW", "Sale amount exceeds supported range");
+      const saleId = randomUUID();
+      const saleNumber = "RH-" + randomUUID();
+      const sale = (await client.query(
+        `INSERT INTO sales
+          (id, tenant_id, branch_id, sale_number, idempotency_key, idempotency_fingerprint,
+           currency, subtotal_minor, discount_minor, total_minor, buyer_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$8,$9)
+         RETURNING id, sale_number, total_minor, currency, created_at`,
+        [saleId, tenantId, branchId, saleNumber, idempotencyKey, fingerprint, product.currency, totalMinor, buyerName || null])).rows[0];
+      await client.query(
+        `INSERT INTO sale_lines
+          (tenant_id, sale_id, helmet_sku_id, description, quantity, unit_price_minor, line_total_minor)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [tenantId, sale.id, product.id, product.name, quantity, product.unit_price_minor, totalMinor]);
+      await client.query("UPDATE helmet_skus SET quantity=quantity-$1 WHERE tenant_id=$2 AND id=$3", [quantity, tenantId, product.id]);
+      await client.query(
+        `INSERT INTO inventory_movements
+          (tenant_id, branch_id, helmet_sku_id, movement_type, quantity_delta, reference)
+         VALUES ($1,$2,$3,'SALE',$4,$5)`,
+        [tenantId, branchId, product.id, -quantity, sale.sale_number]);
+      await client.query(
+        `INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1,$2,'HELMET_SOLD','SALE',$3,$4::jsonb)`,
+        [tenantId, userId, sale.id, JSON.stringify({ sku, quantity, totalMinor, costMinor, profitMinor: totalMinor - costMinor })]);
+      return { ...sale, sku, quantity, costMinor, profitMinor: totalMinor - costMinor, replayed: false };
+    });
+  }
+
+  async addRepairExpense(context, input = {}) {
+    const branchId = branchFrom(context);
+    const assetId = required(input.assetId, "assetId");
+    const amountMinor = money(input.amountMinor, "amountMinor");
+    const note = String(input.note || "").trim().slice(0, 240);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `UPDATE assets SET repair_cost_minor=repair_cost_minor+$1
+          WHERE tenant_id=$2 AND branch_id=$3 AND id=$4 AND status='IN_STOCK'
+          RETURNING id, repair_cost_minor, currency`,
+        [amountMinor, tenantId, branchId, assetId]);
+      const asset = result.rows[0];
+      if (!asset) throw fail("ASSET_NOT_FOUND_OR_UNAVAILABLE", "In-stock vehicle not found in this branch", 404);
+      await client.query(
+        `INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1,$2,'REPAIR_EXPENSE_ADDED','ASSET',$3,$4::jsonb)`,
+        [tenantId, userId, asset.id, JSON.stringify({ amountMinor, note, currency: asset.currency })]);
+      return { ...asset, amountMinor, note };
+    });
+  }
+
+  async listStaff(context) {
+    const branchId = branchFrom(context);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `SELECT id, employee_code, full_name, phone, role_title, salary_minor,
+                currency, joined_on, status, created_at
+           FROM staff WHERE tenant_id=$1 AND branch_id=$2 ORDER BY employee_code LIMIT 1000`,
+        [tenantId, branchId]);
+      return result.rows;
+    });
+  }
+
+  async addStaff(context, input = {}) {
+    const branchId = branchFrom(context);
+    const employeeCode = required(input.employeeCode, "employeeCode").toUpperCase();
+    const fullName = required(input.fullName, "fullName");
+    const roleTitle = required(input.roleTitle, "roleTitle").toUpperCase();
+    const salaryMinor = money(input.salaryMinor ?? 0, "salaryMinor");
+    const currencyCode = currency(input.currency);
+    const phone = String(input.phone || "").trim().slice(0, 40);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `INSERT INTO staff (tenant_id, branch_id, employee_code, full_name, phone, role_title, salary_minor, currency)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         RETURNING id, employee_code, full_name, phone, role_title, salary_minor, currency, joined_on, status`,
+        [tenantId, branchId, employeeCode, fullName, phone || null, roleTitle, salaryMinor, currencyCode]);
+      return result.rows[0];
+    });
+  }
+
+  async recordAttendance(context, input = {}) {
+    const branchId = branchFrom(context);
+    const staffId = required(input.staffId, "staffId");
+    const date = required(input.date, "date");
+    const status = required(input.status, "status").toUpperCase();
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(date + "T00:00:00.000Z").toISOString().slice(0, 10) !== date) throw fail("INVALID_DATE", "date must be a real YYYY-MM-DD date");
+    if (!["PRESENT","ABSENT","LEAVE","HALF_DAY","OFF"].includes(status)) throw fail("INVALID_ATTENDANCE_STATUS", "Unsupported attendance status");
+    const note = String(input.note || "").trim().slice(0, 240);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const staff = await client.query("SELECT id FROM staff WHERE tenant_id=$1 AND branch_id=$2 AND id=$3 AND status='ACTIVE'", [tenantId, branchId, staffId]);
+      if (!staff.rows[0]) throw fail("STAFF_NOT_FOUND", "Active staff member not found in this branch", 404);
+      const result = await client.query(
+        `INSERT INTO attendance (tenant_id, staff_id, attendance_date, status, note)
+         VALUES ($1,$2,$3,$4,$5) RETURNING id, staff_id, attendance_date, status, note, created_at`,
+        [tenantId, staffId, date, status, note || null]);
+      await client.query(
+        `INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1,$2,'ATTENDANCE_RECORDED','ATTENDANCE',$3,$4::jsonb)`,
+        [tenantId, userId, result.rows[0].id, JSON.stringify({ staffId, date, status })]);
+      return result.rows[0];
+    });
+  }
+
+  async listAttendance(context) {
+    const branchId = branchFrom(context);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `SELECT a.id, a.staff_id, s.employee_code, s.full_name, a.attendance_date, a.status, a.note
+           FROM attendance a JOIN staff s ON s.tenant_id=a.tenant_id AND s.id=a.staff_id
+          WHERE a.tenant_id=$1 AND s.branch_id=$2
+          ORDER BY a.attendance_date DESC, s.employee_code LIMIT 2000`,
+        [tenantId, branchId]);
+      return result.rows;
+    });
+  }
+
+  async createPayrollDraft(context, input = {}) {
+    const branchId = branchFrom(context);
+    const staffId = required(input.staffId, "staffId");
+    const period = required(input.period, "period");
+    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw fail("INVALID_PERIOD", "period must use YYYY-MM");
+    const bonusMinor = money(input.bonusMinor ?? 0, "bonusMinor");
+    const deductionMinor = money(input.deductionMinor ?? 0, "deductionMinor");
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const staff = await client.query(
+        "SELECT id, salary_minor, currency FROM staff WHERE tenant_id=$1 AND branch_id=$2 AND id=$3",
+        [tenantId, branchId, staffId]);
+      const member = staff.rows[0];
+      if (!member) throw fail("STAFF_NOT_FOUND", "Staff member not found in this branch", 404);
+      const baseSalaryMinor = Number(member.salary_minor);
+      const netMinor = baseSalaryMinor + bonusMinor - deductionMinor;
+      if (!Number.isSafeInteger(netMinor) || netMinor < 0) throw fail("INVALID_PAYROLL", "Payroll net amount is invalid");
+      const result = await client.query(
+        `INSERT INTO payroll_drafts
+          (tenant_id, staff_id, period, base_salary_minor, bonus_minor, deduction_minor, net_minor, currency)
+         VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8)
+         RETURNING id, staff_id, period, base_salary_minor, bonus_minor, deduction_minor, net_minor, currency, status`,
+        [tenantId, staffId, period + "-01", baseSalaryMinor, bonusMinor, deductionMinor, netMinor, member.currency]);
+      await client.query(
+        `INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1,$2,'PAYROLL_DRAFT_CREATED','PAYROLL',$3,$4::jsonb)`,
+        [tenantId, userId, result.rows[0].id, JSON.stringify({ staffId, period, netMinor })]);
+      return result.rows[0];
+    });
+  }
+
+  async listPayroll(context) {
+    const branchId = branchFrom(context);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `SELECT p.id, p.staff_id, s.employee_code, s.full_name, p.period,
+                p.base_salary_minor, p.bonus_minor, p.deduction_minor, p.net_minor, p.currency, p.status
+           FROM payroll_drafts p JOIN staff s ON s.tenant_id=p.tenant_id AND s.id=p.staff_id
+          WHERE p.tenant_id=$1 AND s.branch_id=$2
+          ORDER BY p.period DESC, s.employee_code LIMIT 2000`,
+        [tenantId, branchId]);
+      return result.rows;
+    });
+  }
+
 }
