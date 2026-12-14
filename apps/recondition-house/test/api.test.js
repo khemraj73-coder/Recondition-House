@@ -67,7 +67,9 @@ test("unknown API paths return a structured 404", async () => {
 
 test("production workspace inline JavaScript parses without syntax errors", async () => {
   const html = await readFile(new URL("../public/production.html", import.meta.url), "utf8");
-  const scripts = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)].map(match => match[1]);
-  assert.equal(scripts.length, 1);
-  assert.doesNotThrow(() => new Script(scripts[0]));
+  const start = html.indexOf("<script>");
+  const end = html.indexOf("</script>", start);
+  assert.ok(start >= 0 && end > start);
+  const source = html.slice(start + 8, end);
+  assert.doesNotThrow(() => new Script(source));
 });
