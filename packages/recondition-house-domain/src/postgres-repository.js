@@ -34,9 +34,6 @@ function branchFrom(context) {
   if (typeof branchId !== "string" || !UUID.test(branchId)) {
     throw fail("INVALID_BRANCH_CONTEXT", "A validated branchId is required");
   }
-  if (context.membership.branch_id && context.membership.branch_id !== branchId) {
-    throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
-  }
   return branchId;
 }
 
@@ -58,7 +55,8 @@ export class PostgresReconditionHouseRepository {
     const title = required(input.title || type, "title");
     const purchaseCostMinor = money(input.purchaseCostMinor, "purchaseCostMinor");
     const currencyCode = currency(input.currency);
-    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId }) => {
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
       const inserted = await client.query(
         `INSERT INTO assets
           (tenant_id, branch_id, asset_type, title, make, model, model_year, color,
@@ -95,7 +93,8 @@ export class PostgresReconditionHouseRepository {
     const salePriceMinor = money(input.salePriceMinor, "salePriceMinor");
     const buyerName = String(input.buyerName || "").trim();
     const fingerprint = JSON.stringify({ operation: "ASSET_SALE", assetId, salePriceMinor, buyerName });
-    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId }) => {
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
       // Serialize attempts using this key within the tenant before looking up or
       // creating a sale. This also makes concurrent retries deterministic.
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenantId + ":" + idempotencyKey]);
