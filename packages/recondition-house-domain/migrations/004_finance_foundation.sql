@@ -12,7 +12,7 @@ CREATE TABLE customers (
   notes text,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, id),
-  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id)
+  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id) ON DELETE CASCADE
 );
 
 ALTER TABLE sales ADD COLUMN customer_id uuid;
@@ -40,7 +40,7 @@ CREATE TABLE sale_payments (
   received_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, idempotency_key),
   FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id),
-  FOREIGN KEY (tenant_id, sale_id) REFERENCES sales(tenant_id, id)
+  FOREIGN KEY (tenant_id, sale_id) REFERENCES sales(tenant_id, id) ON DELETE CASCADE
 );
 
 CREATE TABLE cashbook_entries (
