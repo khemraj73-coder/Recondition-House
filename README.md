@@ -11,6 +11,8 @@ Built by **Khemraj Bhattarai** · **Khemraj73-coder** · [Khemraj73@gmail.com](m
 - Vehicle repair expenses and audit trail.
 - Helmet SKU receipts, stock quantities and idempotent counter sales.
 - Staff directory, attendance and monthly payroll drafts.
+- Branch-scoped customer register, customer-linked vehicle sales, sequential invoice numbers and outstanding customer balances.
+- Partial/split sale payments and branch cashbook for income and expenses.
 - English and Nepali demo interface; the production workspace is currently English-first.
 - Planned: workshop job cards, vehicle inspection/document workflows, invoices, customer dues, cashbook, branch controls, reports and full BS/AD localization.
 
@@ -31,7 +33,7 @@ npm test
 npm run dev
 ```
 
-Open http://127.0.0.1:4180. Without DATABASE_URL, the server exposes the static preview but returns 503 for API routes. For the authenticated workspace, configure PostgreSQL, apply migrations 001–003 and set the environment variables described in docs/DEPLOYMENT.md. A non-root Node 22 Docker image is also provided; build it with `docker build -t recondition-house .`.
+Open http://127.0.0.1:4180. Without DATABASE_URL, the server exposes the static preview but returns 503 for API routes. For the authenticated workspace, configure PostgreSQL, apply migrations 001–005 and set the environment variables described in docs/DEPLOYMENT.md. A non-root Node 22 Docker image is also provided; build it with `docker build -t recondition-house .`.
 
 ## Release gates
 1. Production PostgreSQL provisioning and least-privilege runtime credentials.
@@ -39,7 +41,7 @@ Open http://127.0.0.1:4180. Without DATABASE_URL, the server exposes the static 
 3. Full tenant/branch administration and role/permission matrix review.
 4. Password reset, MFA or passkey support, session expiry/revocation controls and operational rate limiting.
 5. Backup/restore, monitoring, alerting, log redaction and incident response.
-6. Invoice numbering, payments, refunds, customer dues, cashbook and accounting reports.
+6. Refunds/returns, invoice print/PDF layouts, reconciliation and full accounting reports (sequential invoice numbers, customer balances, payments and cashbook foundations are implemented).
 7. Payroll approval/payment, leave and jurisdiction-specific tax review.
 8. Vehicle inspection and document privacy workflows; local legal/ownership checks remain human responsibilities.
 9. Workshop job cards, parts consumption, returns and stock adjustments.
