@@ -219,14 +219,14 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         json(res, 201, { helmet: await repository.receiveHelmetStock(context, await readBody(req)) });
         return true;
       }
-      const helmetSaleMatch = path.match(/^\\/api\\/helmets\\/([A-Za-z0-9._-]{1,80})\\/sell$/);
+      const helmetSaleMatch = path.match(/^\/api\/helmets\/([A-Za-z0-9._-]{1,80})\/sell$/);
       if (req.method === "POST" && helmetSaleMatch) {
         if (!["OWNER","ADMIN","MANAGER","SALES"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
         const body = await readBody(req);
         json(res, 200, { sale: await repository.sellHelmetStock(context, { ...body, sku: decodeURIComponent(helmetSaleMatch[1]) }) });
         return true;
       }
-      const repairMatch = path.match(/^\\/api\\/assets\\/([0-9a-f-]{36})\\/repairs$/i);
+      const repairMatch = path.match(/^\/api\/assets\/([0-9a-f-]{36})\/repairs$/i);
       if (req.method === "POST" && repairMatch) {
         if (!["OWNER","ADMIN","MANAGER","MECHANIC"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
         const body = await readBody(req);
