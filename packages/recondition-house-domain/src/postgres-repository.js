@@ -457,4 +457,114 @@ export class PostgresReconditionHouseRepository {
   }
 
 
+
+  async listFinanceSales(context) {
+    const branchId = branchFrom(context);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `SELECT s.id, s.sale_number, s.buyer_name, s.currency, s.total_minor,
+                s.paid_minor, s.total_minor-s.paid_minor AS due_minor,
+                s.status, s.created_at
+           FROM sales s
+          WHERE s.tenant_id=$1 AND s.branch_id=$2
+          ORDER BY s.created_at DESC LIMIT 500`,
+        [tenantId, branchId]);
+      return result.rows;
+    });
+  }
+
+  async recordSalePayment(context, input = {}) {
+    const branchId = branchFrom(context);
+    const saleId = required(input.saleId, "saleId");
+    if (!UUID.test(saleId)) throw fail("INVALID_SALE_ID", "saleId must be a UUID");
+    const amountMinor = money(input.amountMinor, "amountMinor");
+    if (amountMinor < 1) throw fail("INVALID_PAYMENT_AMOUNT", "Payment amount must be greater than zero");
+    const idempotencyKey = required(input.idempotencyKey, "idempotencyKey");
+    if (idempotencyKey.length > 160) throw fail("INVALID_IDEMPOTENCY_KEY", "Idempotency key is too long");
+    const paymentMethod = String(input.paymentMethod || "CASH").toUpperCase();
+    if (!["CASH","BANK_TRANSFER","CARD","WALLET"].includes(paymentMethod)) throw fail("INVALID_PAYMENT_METHOD", "Unsupported payment method");
+    const reference = String(input.reference || "").trim().slice(0, 120);
+    const fingerprint = JSON.stringify({ saleId, amountMinor, paymentMethod, reference });
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenantId + ":PAYMENT:" + idempotencyKey]);
+      const prior = await client.query(
+        "SELECT id, request_fingerprint, amount_minor, payment_method, created_at FROM sale_payments WHERE tenant_id=$1 AND idempotency_key=$2 LIMIT 1",
+        [tenantId, idempotencyKey]);
+      if (prior.rows[0]) {
+        if (prior.rows[0].request_fingerprint !== fingerprint) throw fail("IDEMPOTENCY_CONFLICT", "Payment key was already used for a different request", 409);
+        return { ...prior.rows[0], replayed: true };
+      }
+      const found = await client.query(
+        "SELECT id, total_minor, paid_minor, currency, status FROM sales WHERE tenant_id=$1 AND branch_id=$2 AND id=$3 FOR UPDATE",
+        [tenantId, branchId, saleId]);
+      const sale = found.rows[0];
+      if (!sale) throw fail("SALE_NOT_FOUND", "Sale not found in this branch", 404);
+      if (sale.status !== "COMPLETED") throw fail("SALE_NOT_PAYABLE", "Only completed sales can receive payments", 409);
+      const due = BigInt(sale.total_minor) - BigInt(sale.paid_minor);
+      if (BigInt(amountMinor) > due) throw fail("PAYMENT_EXCEEDS_DUE", "Payment cannot exceed the outstanding balance", 409);
+      const payment = (await client.query(
+        `INSERT INTO sale_payments
+          (tenant_id, branch_id, sale_id, idempotency_key, request_fingerprint, amount_minor, currency, payment_method, reference, received_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         RETURNING id, sale_id, amount_minor, currency, payment_method, reference, created_at`,
+        [tenantId, branchId, saleId, idempotencyKey, fingerprint, amountMinor, sale.currency, paymentMethod, reference || null, userId])).rows[0];
+      const updated = (await client.query(
+        "UPDATE sales SET paid_minor=paid_minor+$1 WHERE tenant_id=$2 AND branch_id=$3 AND id=$4 RETURNING paid_minor,total_minor,total_minor-paid_minor AS due_minor",
+        [amountMinor, tenantId, branchId, saleId])).rows[0];
+      await client.query(
+        `INSERT INTO cashbook_entries
+          (tenant_id, branch_id, entry_type, category, amount_minor, currency, payment_method, reference, notes, source_type, source_id, created_by)
+         VALUES ($1,$2,'INCOME','SALE_PAYMENT',$3,$4,$5,$6,$7,'SALE_PAYMENT',$8,$9)`,
+        [tenantId, branchId, amountMinor, sale.currency, paymentMethod, reference || null, "Payment received for sale " + saleId, payment.id, userId]);
+      await client.query(
+        `INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1,$2,'SALE_PAYMENT_RECORDED','SALE',$3,$4::jsonb)`,
+        [tenantId, userId, saleId, JSON.stringify({ paymentId: payment.id, amountMinor, paymentMethod, dueMinor: updated.due_minor })]);
+      return { ...payment, ...updated, replayed: false };
+    });
+  }
+
+  async listCashbook(context) {
+    const branchId = branchFrom(context);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `SELECT id, entry_type, category, amount_minor, currency, payment_method,
+                reference, notes, source_type, source_id, created_at
+           FROM cashbook_entries
+          WHERE tenant_id=$1 AND branch_id=$2
+          ORDER BY created_at DESC LIMIT 1000`,
+        [tenantId, branchId]);
+      return result.rows;
+    });
+  }
+
+  async recordCashbookExpense(context, input = {}) {
+    const branchId = branchFrom(context);
+    const category = required(input.category, "category").slice(0, 80);
+    const amountMinor = money(input.amountMinor, "amountMinor");
+    if (amountMinor < 1) throw fail("INVALID_EXPENSE_AMOUNT", "Expense amount must be greater than zero");
+    const currencyCode = currency(input.currency);
+    const paymentMethod = String(input.paymentMethod || "CASH").toUpperCase();
+    if (!["CASH","BANK_TRANSFER","CARD","WALLET","OTHER"].includes(paymentMethod)) throw fail("INVALID_PAYMENT_METHOD", "Unsupported payment method");
+    const reference = String(input.reference || "").trim().slice(0, 120);
+    const notes = String(input.notes || "").trim().slice(0, 500);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const entry = (await client.query(
+        `INSERT INTO cashbook_entries
+          (tenant_id, branch_id, entry_type, category, amount_minor, currency, payment_method, reference, notes, source_type, created_by)
+         VALUES ($1,$2,'EXPENSE',$3,$4,$5,$6,$7,$8,'MANUAL_EXPENSE',$9)
+         RETURNING id, entry_type, category, amount_minor, currency, payment_method, reference, notes, created_at`,
+        [tenantId, branchId, category, amountMinor, currencyCode, paymentMethod, reference || null, notes || null, userId])).rows[0];
+      await client.query(
+        `INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1,$2,'CASHBOOK_EXPENSE_RECORDED','CASHBOOK_ENTRY',$3,$4::jsonb)`,
+        [tenantId, userId, entry.id, JSON.stringify({ category, amountMinor, currency: currencyCode, paymentMethod })]);
+      return entry;
+    });
+  }
+
 }
