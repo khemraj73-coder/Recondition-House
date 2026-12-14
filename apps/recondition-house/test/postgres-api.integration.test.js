@@ -163,11 +163,16 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     const financeSales = await fetch(base + "/api/finance/sales",{headers:{cookie}});
     assert.equal(financeSales.status,200);
     const financeSaleRows = (await financeSales.json()).sales;
-    assert.equal(Number(financeSaleRows[0].due_minor),80000);\n    assert.equal(Number(financeSaleRows[0].refunded_minor),10000);
+    assert.equal(Number(financeSaleRows[0].due_minor),80000);
+    assert.equal(Number(financeSaleRows[0].refunded_minor),10000);
     assert.equal(financeSaleRows[0].customer_name,"Finance Test Customer");
     const customerBalances = await fetch(base+"/api/finance/customers",{headers:{cookie}});
     assert.equal(customerBalances.status,200);
-    const customerBalanceRow=(await customerBalances.json()).customers[0];\n    assert.equal(Number(customerBalanceRow.due_minor),80000);\n    assert.equal(Number(customerBalanceRow.billed_minor),140000);\n    assert.equal(Number(customerBalanceRow.paid_minor),60000);\n    assert.equal(Number(customerBalanceRow.refunded_minor),10000);
+    const customerBalanceRow=(await customerBalances.json()).customers[0];
+    assert.equal(Number(customerBalanceRow.due_minor),80000);
+    assert.equal(Number(customerBalanceRow.billed_minor),140000);
+    assert.equal(Number(customerBalanceRow.paid_minor),60000);
+    assert.equal(Number(customerBalanceRow.refunded_minor),10000);
     const expenseResponse = await fetch(base + "/api/finance/expenses", {
       method:"POST", headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({category:"SHOP_RENT",amountMinor:25000,currency:"NPR",paymentMethod:"CASH",notes:"Test rent"})
@@ -177,7 +182,8 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     assert.equal(cashbookResponse.status,200);
     const cashbookEntries = (await cashbookResponse.json()).entries;
     assert.equal(cashbookEntries.length,4);
-    assert.deepEqual(cashbookEntries.map(x=>x.entry_type).sort(),["EXPENSE","EXPENSE","INCOME","INCOME"]);\n    assert.equal(cashbookEntries.filter(x=>x.category==="SALE_REFUND").length,1);
+    assert.deepEqual(cashbookEntries.map(x=>x.entry_type).sort(),["EXPENSE","EXPENSE","INCOME","INCOME"]);
+    assert.equal(cashbookEntries.filter(x=>x.category==="SALE_REFUND").length,1);
     const finalList = await fetch(base + "/api/assets",{headers:{cookie}});
     const finalAssets = (await finalList.json()).assets;
     assert.equal(finalAssets[0].status,"SOLD");
