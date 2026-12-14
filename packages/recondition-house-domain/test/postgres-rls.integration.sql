@@ -1,12 +1,7 @@
 -- Run after 001_initial_schema.sql as the database owner.
 \set ON_ERROR_STOP on
 
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'recondition_app') THEN
-    CREATE ROLE recondition_app LOGIN PASSWORD 'ci-only-password' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-  END IF;
-END $$;
+CREATE ROLE recondition_app LOGIN PASSWORD 'ci-only-password' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 
 INSERT INTO tenants (id, legal_name, slug) VALUES
  ('00000000-0000-4000-8000-000000000001','Tenant One','tenant-one'),
