@@ -258,7 +258,7 @@ export class PostgresReconditionHouseRepository {
         [tenantId, branchId, sku]);
       const product = found.rows[0];
       if (!product) throw fail("SKU_NOT_FOUND", "Helmet SKU not found", 404);
-      if (Number(product.quantity) < quantity) throw fail("INSUFFICIENT_STOCK", "Not enough helmet stock", 409);
+      if (BigInt(product.quantity) < BigInt(quantity)) throw fail("INSUFFICIENT_STOCK", "Not enough helmet stock", 409);
       const totalMinor = Number(product.unit_price_minor) * quantity;
       const costMinor = Number(product.unit_cost_minor) * quantity;
       if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(costMinor)) throw fail("AMOUNT_OVERFLOW", "Sale amount exceeds supported range");
@@ -275,7 +275,7 @@ export class PostgresReconditionHouseRepository {
         `INSERT INTO sale_lines
           (tenant_id, sale_id, helmet_sku_id, description, quantity, unit_price_minor, line_total_minor)
          VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [tenantId, sale.id, product.id, product.name, quantity, product.unit_price_minor, totalMinor]);
+        [tenantId, sale.id, product.id, product.name, quantity, unitPriceMinor, totalMinor]);
       await client.query("UPDATE helmet_skus SET quantity=quantity-$1 WHERE tenant_id=$2 AND id=$3", [quantity, tenantId, product.id]);
       await client.query(
         `INSERT INTO inventory_movements
