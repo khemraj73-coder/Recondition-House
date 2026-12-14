@@ -14,12 +14,14 @@ CREATE ROLE recondition_app LOGIN
   NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 \`\`\`
 
-Run migrations 001, 002 and 003 as a trusted migration owner. Migration 003 grants the runtime role its required privileges when the role already exists. The migration owner must be able to create the narrowly scoped auth_memberships_for_user(uuid) security-definer function and must be able to read the RLS-protected membership tables. Keep ownership of this function with a trusted database owner that can bypass RLS; never transfer it to the runtime role.
+Run migrations 001 through 005 as a trusted migration owner. Migration 003 grants the runtime role its required privileges when the role already exists. The migration owner must be able to create the narrowly scoped auth_memberships_for_user(uuid) security-definer function and must be able to read the RLS-protected membership tables. Keep ownership of this function with a trusted database owner that can bypass RLS; never transfer it to the runtime role.
 
 \`\`\`bash
 psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/001_initial_schema.sql
 psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/002_sales_idempotency_fingerprint.sql
 psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/003_persistent_sessions.sql
+psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/004_finance_payments_cashbook.sql
+psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/005_customer_ledger_invoice_numbers.sql
 \`\`\`
 
 The runtime role must remain a non-owner with no RLS bypass. Never use the migration-owner credentials in the application process.
@@ -70,6 +72,8 @@ After setup, the application uses an HttpOnly, SameSite=Strict session cookie. P
 - GET|POST /api/staff
 - GET|POST /api/attendance
 - GET|POST /api/payroll
+- GET|POST /api/customers
+- GET /api/finance/customers
 
 Tenant, user and branch identifiers are derived from the authenticated server-side session. Do not add endpoints that accept those identifiers from request bodies.
 
@@ -80,7 +84,7 @@ npm test
 npm run test:integration
 \`\`\`
 
-The integration suite requires the CI-style PostgreSQL test database, migrations 001–003, and a non-owner recondition_app role with the grants from packages/recondition-house-domain/test/postgres-rls.integration.sql.
+The integration suite requires the CI-style PostgreSQL test database, migrations 001–005, and a non-owner recondition_app role with the grants from packages/recondition-house-domain/test/postgres-rls.integration.sql.
 
 ## 6. Not yet production-ready
 
