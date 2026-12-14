@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { Script } from "node:vm";
 import { createApiHandler } from "../api.js";
 
 async function withServer(handler, run) {
@@ -61,4 +63,11 @@ test("unknown API paths return a structured 404", async () => {
     const response = await fetch(base + "/api/does-not-exist");
     assert.equal(response.status, 401); // private API requires authentication before route disclosure
   });
+});
+
+test("production workspace inline JavaScript parses without syntax errors", async () => {
+  const html = await readFile(new URL("../public/production.html", import.meta.url), "utf8");
+  const scripts = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)].map(match => match[1]);
+  assert.equal(scripts.length, 1);
+  assert.doesNotThrow(() => new Script(scripts[0]));
 });
