@@ -102,8 +102,9 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
       method:"POST",headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({employeeCode:"EMP-API-1",fullName:"Integration Staff",roleTitle:"SALES",salaryMinor:4000000,currency:"NPR"})
     });
-    assert.equal(staffResponse.status,201,await staffResponse.text());
-    const staffBody = await staffResponse.json();
+    const staffText = await staffResponse.text();
+    assert.equal(staffResponse.status,201,staffText);
+    const staffBody = JSON.parse(staffText);
     const attendanceResponse = await fetch(base+"/api/attendance",{
       method:"POST",headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({staffId:staffBody.staff.id,date:"2026-12-14",status:"PRESENT"})
@@ -113,8 +114,9 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
       method:"POST",headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({staffId:staffBody.staff.id,period:"2026-12",bonusMinor:50000,deductionMinor:10000})
     });
-    assert.equal(payrollResponse.status,201,await payrollResponse.text());
-    const payrollBody = await payrollResponse.json();
+    const payrollText = await payrollResponse.text();
+    assert.equal(payrollResponse.status,201,payrollText);
+    const payrollBody = JSON.parse(payrollText);
     assert.equal(Number(payrollBody.payroll.net_minor),4040000);
 
     const audit = await adminPool.query("SELECT count(*)::int AS count FROM audit_log WHERE tenant_id=$1", [tenantId]);
