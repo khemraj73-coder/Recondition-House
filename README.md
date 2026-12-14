@@ -10,7 +10,8 @@ Built by **Khemraj Bhattarai** · **Khemraj73-coder** · [Khemraj73@gmail.com](m
 - Motorcycle and scooter acquisition, asset register, unique chassis/engine/registration checks.
 - Repair-cost ledger and per-vehicle margin calculation.
 - Helmet SKU inventory, stock receipts and counter sales.
-- Staff directory, attendance and monthly payroll drafts.\n- Nepali (नेपाली) and English interface with a language switch; the selected language is saved in the browser.
+- Staff directory, attendance and monthly payroll drafts.
+- Nepali (नेपाली) and English interface with a language switch; the selected language is saved in the browser. Common workflow alerts are localized and NPR amounts use Nepali numerals in Nepali mode.
 - Planned: workshop job cards, vehicle inspection/document workflows, invoices, customer dues, cashbook, branch controls, reports and localized BS/AD support.
 
 ## Current status — development prototype
@@ -37,8 +38,9 @@ Open http://127.0.0.1:4180 for the local browser preview.
 5. Invoices, split payments, dues, refunds, cashbook and accounting reports.
 6. Payroll approval/payment workflow and leave management.
 7. BS/AD dates, localization and jurisdiction-specific tax review.
-8. Complete Nepali/English translation review, BS/AD dates and locale-aware number/date formatting.\n9. Encrypted backup/restore, offline sync and conflict handling.
-9. Automated integration/E2E tests, security/accessibility review and signed installers.
-10. Real-shop pilot and documented acceptance.
+8. Complete Nepali/English translation review, BS/AD dates and locale-aware number/date formatting.
+9. Encrypted backup/restore, offline sync and conflict handling.
+10. Automated integration/E2E tests, security/accessibility review and signed installers.
+11. Real-shop pilot and documented acceptance.
 
 No claim is made that the prototype verifies vehicle ownership, roadworthiness, tax compliance or regulatory certification. These require local professional review before launch.
