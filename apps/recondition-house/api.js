@@ -301,6 +301,30 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         json(res, 201, { payroll: await repository.createPayrollDraft(context, await readBody(req)) });
         return true;
       }
+      if (req.method === "GET" && path === "/api/finance/sales") {
+        if (!["OWNER","ADMIN","MANAGER","SALES","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 200, { sales: await repository.listFinanceSales(context) });
+        return true;
+      }
+      const paymentMatch = path.match(/^\\/api\\/finance\\/sales\\/([0-9a-f-]{36})\\/payments$/i);
+      if (req.method === "POST" && paymentMatch) {
+        if (!["OWNER","ADMIN","MANAGER","SALES","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        const body = await readBody(req);
+        const payment = await repository.recordSalePayment(context, { ...body, saleId: paymentMatch[1] });
+        json(res, 201, { payment });
+        return true;
+      }
+      if (req.method === "GET" && path === "/api/finance/cashbook") {
+        if (!["OWNER","ADMIN","MANAGER","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 200, { entries: await repository.listCashbook(context) });
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/finance/expenses") {
+        if (!["OWNER","ADMIN","MANAGER","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        const expense = await repository.recordCashbookExpense(context, await readBody(req));
+        json(res, 201, { expense });
+        return true;
+      }
       const sellMatch = path.match(/^\/api\/assets\/([0-9a-f-]{36})\/sell$/i);
       if (req.method === "POST" && sellMatch) {
         if (!["OWNER","ADMIN","MANAGER","SALES"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
