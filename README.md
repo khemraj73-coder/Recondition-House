@@ -31,7 +31,7 @@ npm test
 npm run dev
 ```
 
-Open http://127.0.0.1:4180. Without DATABASE_URL, the server exposes the static preview but returns 503 for API routes. For the authenticated workspace, configure PostgreSQL, apply migrations 001–003 and set the environment variables described in docs/DEPLOYMENT.md.
+Open http://127.0.0.1:4180. Without DATABASE_URL, the server exposes the static preview but returns 503 for API routes. For the authenticated workspace, configure PostgreSQL, apply migrations 001–003 and set the environment variables described in docs/DEPLOYMENT.md. A non-root Node 22 Docker image is also provided; build it with `docker build -t recondition-house .`.
 
 ## Release gates
 1. Production PostgreSQL provisioning and least-privilege runtime credentials.
