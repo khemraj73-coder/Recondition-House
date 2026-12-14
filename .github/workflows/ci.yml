@@ -52,3 +52,5 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/test/postgres-rls.integration.sql
       - name: Verify authenticated API against PostgreSQL as non-owner role
         run: npm run test:integration
+      - name: Build production container image
+        run: docker build --tag recondition-house:ci .
