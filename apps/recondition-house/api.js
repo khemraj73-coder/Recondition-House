@@ -230,6 +230,33 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
       if (!session) return json(res, 401, { error: "Authentication required", code: "UNAUTHENTICATED" }), true;
 
       const context = { tenantId: session.tenantId, userId: session.userId, branchId: session.branchId };
+      const financeRoles = ["OWNER","ADMIN","MANAGER","ACCOUNTANT"];
+      const salesRoles = ["OWNER","ADMIN","MANAGER","SALES"];
+      if (req.method === "GET" && path === "/api/customers") {
+        if (!financeRoles.concat(["SALES"]).includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 200, { customers: await repository.listCustomers(context) });
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/customers") {
+        if (!financeRoles.concat(["SALES"]).includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 201, { customer: await repository.createCustomer(context, await readBody(req)) });
+        return true;
+      }
+      if (req.method === "GET" && path === "/api/finance") {
+        if (!financeRoles.concat(["SALES"]).includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 200, await repository.listFinance(context));
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/sale-payments") {
+        if (!salesRoles.includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 201, { payment: await repository.recordSalePayment(context, await readBody(req)) });
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/cashbook") {
+        if (!financeRoles.includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 201, { entry: await repository.createCashbookEntry(context, await readBody(req)) });
+        return true;
+      }
       if (req.method === "GET" && path === "/api/assets") {
         const data = await repository.listAssets(context);
         json(res, 200, { assets: data });
