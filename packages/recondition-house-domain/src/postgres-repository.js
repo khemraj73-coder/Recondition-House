@@ -113,14 +113,23 @@ export class PostgresReconditionHouseRepository {
     const idempotencyKey = required(input.idempotencyKey, "idempotencyKey");
     const salePriceMinor = money(input.salePriceMinor, "salePriceMinor");
     const buyerName = String(input.buyerName || "").trim();
-    const fingerprint = JSON.stringify({ operation: "ASSET_SALE", assetId, salePriceMinor, buyerName });
+    const customerId = input.customerId ? required(input.customerId, "customerId") : null;
+    if (customerId && !UUID.test(customerId)) throw fail("INVALID_CUSTOMER_ID", "customerId must be a UUID");
+    const initialPaymentMinor = input.initialPaymentMinor === undefined ? 0 : money(input.initialPaymentMinor, "initialPaymentMinor");
+    if (initialPaymentMinor > salePriceMinor) throw fail("PAYMENT_EXCEEDS_TOTAL", "Initial payment cannot exceed the sale total");
+    const paymentMethod = String(input.paymentMethod || "CASH").toUpperCase();
+    if (!["CASH","BANK_TRANSFER","CARD","WALLET"].includes(paymentMethod)) throw fail("INVALID_PAYMENT_METHOD", "Unsupported payment method");
+    const fingerprint = customerId || initialPaymentMinor > 0
+      ? JSON.stringify({ operation: "ASSET_SALE", assetId, salePriceMinor, buyerName, customerId, initialPaymentMinor, paymentMethod })
+      : JSON.stringify({ operation: "ASSET_SALE", assetId, salePriceMinor, buyerName });
     return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
       if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
       // Serialize attempts using this key within the tenant before looking up or
       // creating a sale. This also makes concurrent retries deterministic.
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenantId + ":" + idempotencyKey]);
       const prior = await client.query(
-        `SELECT s.id, s.idempotency_fingerprint, s.total_minor, s.currency, s.created_at
+        `SELECT s.id, s.sale_number, s.idempotency_fingerprint, s.total_minor, s.paid_minor,
+                s.total_minor-s.paid_minor AS due_minor, s.customer_id, s.currency, s.created_at
            FROM sales s
           WHERE s.tenant_id = $1 AND s.idempotency_key = $2
           LIMIT 1`,
@@ -147,16 +156,29 @@ export class PostgresReconditionHouseRepository {
       if (asset.currency !== (input.currency || asset.currency)) throw fail("CURRENCY_MISMATCH", "Sale currency must match asset currency");
       const totalCostMinor = Number(asset.purchase_cost_minor) + Number(asset.repair_cost_minor);
       if (!Number.isSafeInteger(totalCostMinor)) throw fail("AMOUNT_OVERFLOW", "Asset cost exceeds supported range");
-      const saleNumber = "RH-" + randomUUID();
+      if (customerId) {
+        const customer = await client.query(
+          "SELECT id FROM customers WHERE tenant_id=$1 AND branch_id=$2 AND id=$3",
+          [tenantId, branchId, customerId]);
+        if (!customer.rows[0]) throw fail("CUSTOMER_NOT_FOUND", "Customer not found in this branch", 404);
+      }
+      const counter = await client.query(
+        `INSERT INTO branch_invoice_counters (tenant_id, branch_id, last_number)
+         VALUES ($1,$2,1)
+         ON CONFLICT (tenant_id, branch_id)
+         DO UPDATE SET last_number=branch_invoice_counters.last_number+1
+         RETURNING last_number`, [tenantId, branchId]);
+      const branch = await client.query("SELECT code FROM branches WHERE tenant_id=$1 AND id=$2", [tenantId, branchId]);
+      const saleNumber = "RH-" + branch.rows[0].code + "-" + String(counter.rows[0].last_number).padStart(6, "0");
       const saleId = randomUUID();
       const inserted = await client.query(
         `INSERT INTO sales
           (id, tenant_id, branch_id, sale_number, idempotency_key, idempotency_fingerprint,
-           currency, subtotal_minor, discount_minor, total_minor, buyer_name)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$8,$9)
-         RETURNING id, sale_number, total_minor, currency, created_at`,
+           currency, subtotal_minor, discount_minor, total_minor, buyer_name, customer_id, paid_minor)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$8,$9,$10,$11)
+         RETURNING id, sale_number, total_minor, paid_minor, total_minor-paid_minor AS due_minor, currency, created_at`,
         [saleId, tenantId, branchId, saleNumber, idempotencyKey, fingerprint,
-          asset.currency, salePriceMinor, buyerName || null]
+          asset.currency, salePriceMinor, buyerName || null, customerId, initialPaymentMinor]
       );
       const sale = inserted.rows[0];
       await client.query(
@@ -176,12 +198,27 @@ export class PostgresReconditionHouseRepository {
          VALUES ($1,$2,$3,'SALE',-1,$4)`,
         [tenantId, branchId, asset.id, sale.sale_number]
       );
+      if (initialPaymentMinor > 0) {
+        const requestFingerprint = JSON.stringify({ saleId: sale.id, amountMinor: initialPaymentMinor, paymentMethod, reference: "" });
+        const payment = await client.query(
+          `INSERT INTO sale_payments
+            (tenant_id, branch_id, sale_id, idempotency_key, request_fingerprint, amount_minor, currency, payment_method, reference, received_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9)
+           RETURNING id`,
+          [tenantId, branchId, sale.id, "initial:" + idempotencyKey, requestFingerprint, initialPaymentMinor, asset.currency, paymentMethod, userId]);
+        await client.query(
+          `INSERT INTO cashbook_entries
+            (tenant_id, branch_id, entry_type, category, amount_minor, currency, payment_method, reference, notes, source_type, source_id, created_by)
+           VALUES ($1,$2,'INCOME','SALE_PAYMENT',$3,$4,$5,$6,$7,'SALE_PAYMENT',$8,$9)`,
+          [tenantId, branchId, initialPaymentMinor, asset.currency, paymentMethod, sale.sale_number,
+            "Initial payment for invoice " + sale.sale_number, payment.rows[0].id, userId]);
+      }
       await client.query(
         `INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata)
          VALUES ($1,$2,'ASSET_SOLD','SALE',$3,$4::jsonb)`,
-        [tenantId, userId, sale.id, JSON.stringify({ assetId, salePriceMinor, totalCostMinor, profitMinor: salePriceMinor - totalCostMinor })]
+        [tenantId, userId, sale.id, JSON.stringify({ assetId, salePriceMinor, totalCostMinor, profitMinor: salePriceMinor - totalCostMinor, customerId, initialPaymentMinor })]
       );
-      return { ...sale, assetId, totalCostMinor, profitMinor: salePriceMinor - totalCostMinor, replayed: false };
+      return { ...sale, assetId, customerId, totalCostMinor, profitMinor: salePriceMinor - totalCostMinor, replayed: false };
     });
   }
 
@@ -564,6 +601,57 @@ export class PostgresReconditionHouseRepository {
          VALUES ($1,$2,'CASHBOOK_EXPENSE_RECORDED','CASHBOOK_ENTRY',$3,$4::jsonb)`,
         [tenantId, userId, entry.id, JSON.stringify({ category, amountMinor, currency: currencyCode, paymentMethod })]);
       return entry;
+    });
+  }
+
+
+  async listCustomers(context) {
+    const branchId = branchFrom(context);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        "SELECT id, full_name, phone, email, address, notes, created_at FROM customers WHERE tenant_id=$1 AND branch_id=$2 ORDER BY full_name LIMIT 2000",
+        [tenantId, branchId]);
+      return result.rows;
+    });
+  }
+
+  async createCustomer(context, input = {}) {
+    const branchId = branchFrom(context);
+    const fullName = required(input.fullName, "fullName");
+    const phone = input.phone ? String(input.phone).trim().slice(0, 40) : null;
+    const email = input.email ? String(input.email).trim().slice(0, 254) : null;
+    const address = input.address ? String(input.address).trim().slice(0, 240) : null;
+    const notes = input.notes ? String(input.notes).trim().slice(0, 1000) : null;
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `INSERT INTO customers (tenant_id, branch_id, full_name, phone, email, address, notes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)
+         RETURNING id, full_name, phone, email, address, notes, created_at`,
+        [tenantId, branchId, fullName, phone, email, address, notes]);
+      await client.query(
+        "INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata) VALUES ($1,$2,'CUSTOMER_CREATED','CUSTOMER',$3,$4::jsonb)",
+        [tenantId, userId, result.rows[0].id, JSON.stringify({ fullName })]);
+      return result.rows[0];
+    });
+  }
+
+  async listCustomerBalances(context) {
+    const branchId = branchFrom(context);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      const result = await client.query(
+        `SELECT c.id, c.full_name, c.phone,
+                COALESCE(SUM(s.total_minor),0)::bigint AS billed_minor,
+                COALESCE(SUM(s.paid_minor),0)::bigint AS paid_minor,
+                COALESCE(SUM(s.total_minor-s.paid_minor),0)::bigint AS due_minor
+           FROM customers c LEFT JOIN sales s
+             ON s.tenant_id=c.tenant_id AND s.customer_id=c.id AND s.branch_id=c.branch_id AND s.status='COMPLETED'
+          WHERE c.tenant_id=$1 AND c.branch_id=$2
+          GROUP BY c.id ORDER BY c.full_name LIMIT 500`,
+        [tenantId, branchId]);
+      return result.rows;
     });
   }
 
