@@ -14,7 +14,7 @@ Built by **Khemraj Bhattarai** · **Khemraj73-coder** · [Khemraj73@gmail.com](m
 - Branch-scoped customer register, customer-linked vehicle sales, sequential invoice numbers and outstanding customer balances.
 - Partial/split sale payments and branch cashbook for income and expenses.
 - English and Nepali demo interface; the production workspace is currently English-first.
-- Planned: workshop job cards, vehicle inspection/document workflows, invoices, customer dues, cashbook, branch controls, reports and full BS/AD localization.
+- Planned: workshop job cards, vehicle inspection/document workflows, refunds/returns, cash reconciliation, accounting reports, branch controls and full BS/AD localization.
 
 ## Current status — production API MVP in development
 The default application entry point now provides a PostgreSQL-backed workspace with one-time owner bootstrap, login, persistent hashed sessions, vehicle acquisition/sales, helmet stock, repair expenses, staff, attendance and payroll-draft APIs.
