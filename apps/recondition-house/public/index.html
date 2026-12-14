@@ -26,7 +26,7 @@ const I18N={
 let currentLanguage=localStorage.getItem("recondition-house-language")||"en";
 function applyLanguage(){
  const ne=currentLanguage==="ne";document.documentElement.lang=ne?"ne":"en";
- document.querySelectorAll("body *").forEach(el=>{if(el.children.length===0&&el.tagName!=="SCRIPT"&&el.tagName!=="STYLE"){if(el.dataset.enText===undefined)el.dataset.enText=el.textContent;const original=el.dataset.enText,trim=original.trim();el.textContent=ne&&I18N[trim]?original.replace(trim,I18N[trim]):original;}});
+ const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let node;while((node=walker.nextNode())){if(node.parentElement?.tagName==="SCRIPT"||node.parentElement?.tagName==="STYLE")continue;if(node.__enText===undefined)node.__enText=node.nodeValue;const original=node.__enText,trim=original.trim();let translated=I18N[trim];if(!translated&&ne){for(const [en,np] of Object.entries(I18N)){if(trim.endsWith(en)){translated=trim.slice(0,-en.length)+np;break;}}}node.nodeValue=ne&&translated?original.replace(trim,translated):original;}
  document.querySelectorAll("input[placeholder]").forEach(el=>{if(el.dataset.enPlaceholder===undefined)el.dataset.enPlaceholder=el.placeholder;const p=el.dataset.enPlaceholder;el.placeholder=ne?({"Honda":"होन्डा","Shine 125":"साइन १२५"}[p]||p):p;});
  const b=document.getElementById("languageToggle");if(b)b.textContent=ne?"English":"नेपाली";
 }
