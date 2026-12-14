@@ -30,7 +30,7 @@ const server = createServer(async (req, res) => {
   try {
     if (await apiHandler(req, res)) return;
     const pathname = decodeURIComponent(new URL(req.url || "/", "http://127.0.0.1").pathname);
-    const relative = pathname === "/" ? "index.html" : pathname.replace(/^\\/+/, "");
+    const relative = pathname === "/" ? "production.html" : pathname.replace(/^\\/+/, "");
     const target = resolve(root, relative);
     if (target !== root && !target.startsWith(root + sep)) throw new Error("Invalid path");
     const body = await readFile(target);
