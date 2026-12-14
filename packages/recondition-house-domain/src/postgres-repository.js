@@ -259,8 +259,11 @@ export class PostgresReconditionHouseRepository {
       const product = found.rows[0];
       if (!product) throw fail("SKU_NOT_FOUND", "Helmet SKU not found", 404);
       if (BigInt(product.quantity) < BigInt(quantity)) throw fail("INSUFFICIENT_STOCK", "Not enough helmet stock", 409);
-      const totalMinor = Number(product.unit_price_minor) * quantity;
-      const costMinor = Number(product.unit_cost_minor) * quantity;
+      const unitPriceMinor = Number(product.unit_price_minor);
+      const unitCostMinor = Number(product.unit_cost_minor);
+      if (!Number.isSafeInteger(unitPriceMinor) || !Number.isSafeInteger(unitCostMinor)) throw fail("AMOUNT_OVERFLOW", "SKU unit amount exceeds supported range");
+      const totalMinor = unitPriceMinor * quantity;
+      const costMinor = unitCostMinor * quantity;
       if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(costMinor)) throw fail("AMOUNT_OVERFLOW", "Sale amount exceeds supported range");
       const saleId = randomUUID();
       const saleNumber = "RH-" + randomUUID();
@@ -397,6 +400,7 @@ export class PostgresReconditionHouseRepository {
       const member = staff.rows[0];
       if (!member) throw fail("STAFF_NOT_FOUND", "Staff member not found in this branch", 404);
       const baseSalaryMinor = Number(member.salary_minor);
+      if (!Number.isSafeInteger(baseSalaryMinor)) throw fail("AMOUNT_OVERFLOW", "Base salary exceeds supported range");
       const netMinor = baseSalaryMinor + bonusMinor - deductionMinor;
       if (!Number.isSafeInteger(netMinor) || netMinor < 0) throw fail("INVALID_PAYROLL", "Payroll net amount is invalid");
       const result = await client.query(
