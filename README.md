@@ -7,20 +7,23 @@ Built by **Khemraj Bhattarai** · **Khemraj73-coder** · [Khemraj73@gmail.com](m
 > One Platform. Complete Business Control.
 
 ## Product modules
-- Motorcycle and scooter acquisition, asset register, unique chassis/engine/registration checks.
-- Repair-cost ledger and per-vehicle margin calculation.
-- Helmet SKU inventory, stock receipts and counter sales.
+- Motorcycle and scooter acquisition, inventory, branch-scoped sales and profit calculation.
+- Vehicle repair expenses and audit trail.
+- Helmet SKU receipts, stock quantities and idempotent counter sales.
 - Staff directory, attendance and monthly payroll drafts.
-- Nepali (नेपाली) and English interface with a language switch; the selected language is saved in the browser. Common workflow alerts are localized and NPR amounts use Nepali numerals in Nepali mode.
-- Planned: workshop job cards, vehicle inspection/document workflows, invoices, customer dues, cashbook, branch controls, reports and localized BS/AD support.
+- English and Nepali demo interface; the production workspace is currently English-first.
+- Planned: workshop job cards, vehicle inspection/document workflows, invoices, customer dues, cashbook, branch controls, reports and full BS/AD localization.
 
-## Current status — development prototype
-The current domain service is **in-memory only** and the browser preview stores demo data in the browser's local storage. There is no production database, authentication, tenant isolation, encrypted backup or production-grade access control. Do not enter real customer, vehicle-document, financial or employee data.
+## Current status — production API MVP in development
+The default application entry point now provides a PostgreSQL-backed workspace with one-time owner bootstrap, login, persistent hashed sessions, vehicle acquisition/sales, helmet stock, repair expenses, staff, attendance and payroll-draft APIs.
 
-This repository is the single commercial **Recondition House** project. The separate `shuvam-recondition-house` repository remains the owner's private own-business application. RetailFlow ERP and Pasal Khata are separate products.
+Tenant data access uses PostgreSQL row-level security and server-derived tenant/user/branch context. Purchases and sales are transactional, with inventory movements and audit events. Do not treat this milestone as a public production launch yet: deployment configuration, full browser E2E, backup/restore, security review, monitoring and real-shop acceptance remain release gates.
 
-## Requirements and run
-Node.js 22 or newer.
+The legacy browser-only prototype remains available at /index.html; it stores demo data in localStorage and must not be used for real business records.
+
+## Requirements and local run
+- Node.js 22 or newer
+- PostgreSQL 16 or newer
 
 ```bash
 npm install
@@ -28,19 +31,20 @@ npm test
 npm run dev
 ```
 
-Open http://127.0.0.1:4180 for the local browser preview.
+Open http://127.0.0.1:4180. Without DATABASE_URL, the server exposes the static preview but returns 503 for API routes. For the authenticated workspace, configure PostgreSQL, apply migrations 001–003 and set the environment variables described in docs/DEPLOYMENT.md. A non-root Node 22 Docker image is also provided; build it with `docker build -t recondition-house .`.
 
 ## Release gates
-1. PostgreSQL schema, migrations and transactional repositories.
-2. Secure authentication, tenant/branch isolation, server-side roles and audit log.
-3. Vehicle inspection, document privacy and workshop job cards.
-4. Helmet variants, barcode, stock adjustment and returns.
-5. Invoices, split payments, dues, refunds, cashbook and accounting reports.
-6. Payroll approval/payment workflow and leave management.
-7. BS/AD dates, localization and jurisdiction-specific tax review.
-8. Complete Nepali/English translation review, BS/AD dates and locale-aware number/date formatting.
-9. Encrypted backup/restore, offline sync and conflict handling.
-10. Automated integration/E2E tests, security/accessibility review and signed installers.
-11. Real-shop pilot and documented acceptance.
+1. Production PostgreSQL provisioning and least-privilege runtime credentials.
+2. Browser E2E, accessibility, responsive and Nepali language QA.
+3. Full tenant/branch administration and role/permission matrix review.
+4. Password reset, MFA or passkey support, session expiry/revocation controls and operational rate limiting.
+5. Backup/restore, monitoring, alerting, log redaction and incident response.
+6. Invoice numbering, payments, refunds, customer dues, cashbook and accounting reports.
+7. Payroll approval/payment, leave and jurisdiction-specific tax review.
+8. Vehicle inspection and document privacy workflows; local legal/ownership checks remain human responsibilities.
+9. Workshop job cards, parts consumption, returns and stock adjustments.
+10. BS/AD dates and complete localization.
+11. Signed desktop/mobile distribution if required.
+12. Pilot with a real shop and documented acceptance.
 
-No claim is made that the prototype verifies vehicle ownership, roadworthiness, tax compliance or regulatory certification. These require local professional review before launch.
+No claim is made that the application verifies vehicle ownership, roadworthiness, tax compliance or regulatory certification. These require local professional review before launch.
