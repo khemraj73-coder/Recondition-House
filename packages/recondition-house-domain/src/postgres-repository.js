@@ -349,7 +349,7 @@ export class PostgresReconditionHouseRepository {
     const staffId = required(input.staffId, "staffId");
     const date = required(input.date, "date");
     const status = required(input.status, "status").toUpperCase();
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(date + "T00:00:00.000Z").toISOString().slice(0, 10) !== date) throw fail("INVALID_DATE", "date must be a real YYYY-MM-DD date");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(date + "T00:00:00.000Z").toISOString().slice(0, 10) !== date) throw fail("INVALID_DATE", "date must be a real YYYY-MM-DD date");
     if (!["PRESENT","ABSENT","LEAVE","HALF_DAY","OFF"].includes(status)) throw fail("INVALID_ATTENDANCE_STATUS", "Unsupported attendance status");
     const note = String(input.note || "").trim().slice(0, 240);
     return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
@@ -386,7 +386,7 @@ export class PostgresReconditionHouseRepository {
     const branchId = branchFrom(context);
     const staffId = required(input.staffId, "staffId");
     const period = required(input.period, "period");
-    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw fail("INVALID_PERIOD", "period must use YYYY-MM");
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw fail("INVALID_PERIOD", "period must use YYYY-MM");
     const bonusMinor = money(input.bonusMinor ?? 0, "bonusMinor");
     const deductionMinor = money(input.deductionMinor ?? 0, "deductionMinor");
     return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
