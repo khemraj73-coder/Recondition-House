@@ -39,7 +39,7 @@ CREATE TABLE sale_payments (
   idempotency_key text NOT NULL,
   received_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, idempotency_key),
-  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id),
+  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id) ON DELETE CASCADE,
   FOREIGN KEY (tenant_id, sale_id) REFERENCES sales(tenant_id, id) ON DELETE CASCADE
 );
 
@@ -58,7 +58,7 @@ CREATE TABLE cashbook_entries (
   created_by uuid REFERENCES users(id),
   created_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id),
-  FOREIGN KEY (sale_payment_id) REFERENCES sale_payments(id)
+  FOREIGN KEY (sale_payment_id) REFERENCES sale_payments(id) ON DELETE SET NULL
 );
 
 DO $$
