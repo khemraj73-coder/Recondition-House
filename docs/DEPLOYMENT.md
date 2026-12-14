@@ -58,7 +58,10 @@ After setup, the application uses an HttpOnly, SameSite=Strict session cookie. P
 - POST /api/setup/bootstrap (one-time)
 - POST /api/auth/login
 - GET /api/auth/me
+- GET /api/auth/contexts
+- POST /api/auth/context
 - POST /api/auth/logout
+- POST /api/branches (tenant-wide owner/admin only)
 - GET|POST /api/assets
 - POST /api/assets/:id/sell
 - POST /api/assets/:id/repairs

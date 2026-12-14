@@ -144,7 +144,7 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
           await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
           const branch = (await client.query("INSERT INTO branches (tenant_id, code, name) VALUES ($1,'MAIN','Main Branch') RETURNING id", [tenant.id])).rows[0];
           const user = (await client.query("INSERT INTO users (email,password_hash,display_name) VALUES ($1,$2,$3) RETURNING id", [email,password,displayName])).rows[0];
-          await client.query("INSERT INTO memberships (tenant_id,user_id,branch_id,role) VALUES ($1,$2,$3,'OWNER')", [tenant.id,user.id,branch.id]);
+          await client.query("INSERT INTO memberships (tenant_id,user_id,branch_id,role) VALUES ($1,$2,NULL,'OWNER')", [tenant.id,user.id]);
           await client.query("COMMIT"); open = false;
           await issueSession(user.id, tenant.id, branch.id, res);
           json(res, 201, { user: { id: user.id, email, displayName, tenantId: tenant.id, tenantName: legalName, branchId: branch.id, branchName: "Main Branch", role: "OWNER" } });
@@ -189,6 +189,38 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         json(res, 200, { user: { id: session.userId, email: session.email, displayName: session.displayName, tenantId: session.tenantId, tenantName: session.tenantName, branchId: session.branchId, branchName: session.branchName, role: session.role } });
         return true;
       }
+      if (req.method === "GET" && path === "/api/auth/contexts") {
+        if (!session) return json(res, 401, { error: "Authentication required", code: "UNAUTHENTICATED" }), true;
+        const result = await pool.query(
+          "SELECT tenant_id, branch_id, role, legal_name, branch_name FROM auth_memberships_for_user($1) ORDER BY legal_name, branch_name",
+          [session.userId]
+        );
+        json(res, 200, { contexts: result.rows });
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/auth/context") {
+        if (!session) return json(res, 401, { error: "Authentication required", code: "UNAUTHENTICATED" }), true;
+        const body = await readBody(req);
+        if (typeof body.tenantId !== "string" || typeof body.branchId !== "string") {
+          return json(res, 422, { error: "tenantId and branchId are required", code: "INVALID_CONTEXT" }), true;
+        }
+        const available = await pool.query(
+          "SELECT tenant_id, branch_id, role, legal_name, branch_name FROM auth_memberships_for_user($1)",
+          [session.userId]
+        );
+        const selected = available.rows.find(row => row.tenant_id === body.tenantId && row.branch_id === body.branchId);
+        if (!selected) return json(res, 403, { error: "You do not have access to that branch", code: "BRANCH_ACCESS_DENIED" }), true;
+        const updated = await pool.query(
+          "UPDATE sessions SET tenant_id=$1, branch_id=$2 WHERE id=$3 AND user_id=$4 AND revoked_at IS NULL AND expires_at>now()",
+          [selected.tenant_id, selected.branch_id, session.sessionId, session.userId]
+        );
+        if (updated.rowCount !== 1) return json(res, 401, { error: "Session expired", code: "UNAUTHENTICATED" }), true;
+        json(res, 200, { user: { id: session.userId, email: session.email, displayName: session.displayName,
+          tenantId: selected.tenant_id, tenantName: selected.legal_name, branchId: selected.branch_id,
+          branchName: selected.branch_name, role: selected.role } });
+        return true;
+      }
+
       if (req.method === "POST" && path === "/api/auth/logout") {
         if (session) await pool.query("UPDATE sessions SET revoked_at=now() WHERE id=$1", [session.sessionId]);
         res.setHeader("set-cookie", clearCookie(secureCookies));
@@ -208,6 +240,12 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         const body = await readBody(req);
         const asset = await repository.acquireAsset(context, body);
         json(res, 201, { asset });
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/branches") {
+        if (!["OWNER","ADMIN"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        const branch = await repository.createBranch(context, await readBody(req));
+        json(res, 201, { branch });
         return true;
       }
       if (req.method === "GET" && path === "/api/helmets") {

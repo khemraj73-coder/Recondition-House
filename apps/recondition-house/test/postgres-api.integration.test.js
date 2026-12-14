@@ -34,7 +34,7 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
   await adminPool.query("INSERT INTO tenants (id,legal_name,slug) VALUES ($1,$2,$3)", [tenantId,"API Integration Tenant",slug]);
   await adminPool.query("INSERT INTO branches (id,tenant_id,code,name) VALUES ($1,$2,'MAIN','Main Branch')", [branchId,tenantId]);
   await adminPool.query("INSERT INTO users (id,email,password_hash,display_name) VALUES ($1,$2,$3,'Integration Owner')", [userId,email,passwordHash]);
-  await adminPool.query("INSERT INTO memberships (tenant_id,user_id,branch_id,role) VALUES ($1,$2,$3,'OWNER')", [tenantId,userId,branchId]);
+  await adminPool.query("INSERT INTO memberships (tenant_id,user_id,branch_id,role) VALUES ($1,$2,NULL,'OWNER')", [tenantId,userId]);
 
   const handler = createApiHandler({ pool: appPool, secureCookies: false });
   const server = createServer(async (req,res) => {
@@ -51,6 +51,36 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     assert.equal(login.status,200);
     const cookie = login.headers.get("set-cookie")?.split(";")[0];
     assert.ok(cookie);
+
+    const branchResponse = await fetch(base+"/api/branches",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({code:"SECOND",name:"Second Branch"})
+    });
+    const branchText = await branchResponse.text();
+    assert.equal(branchResponse.status,201,branchText);
+    const otherBranchId = JSON.parse(branchText).branch.id;
+
+    const contextsResponse = await fetch(base+"/api/auth/contexts",{headers:{cookie}});
+    assert.equal(contextsResponse.status,200);
+    const contexts = (await contextsResponse.json()).contexts;
+    assert.equal(contexts.length,2);
+    const switchResponse = await fetch(base+"/api/auth/context",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({tenantId,branchId:otherBranchId})
+    });
+    assert.equal(switchResponse.status,200);
+    const isolatedBranchInventory = await fetch(base+"/api/assets",{headers:{cookie}});
+    assert.equal((await isolatedBranchInventory.json()).assets.length,0);
+    const deniedSwitch = await fetch(base+"/api/auth/context",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({tenantId,branchId:randomUUID()})
+    });
+    assert.equal(deniedSwitch.status,403);
+    const switchBack = await fetch(base+"/api/auth/context",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({tenantId,branchId})
+    });
+    assert.equal(switchBack.status,200);
 
     const created = await fetch(base + "/api/assets", {
       method:"POST", headers:{"content-type":"application/json",cookie},
@@ -121,7 +151,7 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
 
     const audit = await adminPool.query("SELECT count(*)::int AS count FROM audit_log WHERE tenant_id=$1", [tenantId]);
     const movements = await adminPool.query("SELECT count(*)::int AS count FROM inventory_movements WHERE tenant_id=$1", [tenantId]);
-    assert.equal(audit.rows[0].count,7);
+    assert.equal(audit.rows[0].count,8);
     assert.equal(movements.rows[0].count,4);
   } finally {
     await new Promise(resolve => server.close(resolve));

@@ -432,4 +432,29 @@ export class PostgresReconditionHouseRepository {
     });
   }
 
+
+  async createBranch(context, input = {}) {
+    const currentBranchId = branchFrom(context);
+    const code = required(input.code, "code").toUpperCase();
+    const name = required(input.name, "name");
+    if (!/^[A-Z0-9][A-Z0-9_-]{1,19}$/.test(code)) throw fail("INVALID_BRANCH_CODE", "Branch code must be 2–20 letters, numbers, hyphens or underscores");
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (!["OWNER","ADMIN"].includes(membership.role) || membership.branch_id !== null) {
+        throw fail("BRANCH_ADMIN_REQUIRED", "A tenant-wide owner or administrator is required to create branches", 403);
+      }
+      const result = await client.query(
+        "INSERT INTO branches (tenant_id, code, name) VALUES ($1,$2,$3) RETURNING id, tenant_id, code, name, is_active, created_at",
+        [tenantId, code, name]
+      );
+      const branch = result.rows[0];
+      await client.query(
+        `INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1,$2,'BRANCH_CREATED','BRANCH',$3,$4::jsonb)`,
+        [tenantId, userId, branch.id, JSON.stringify({ code, name, createdFromBranchId: currentBranchId })]
+      );
+      return branch;
+    });
+  }
+
+
 }
