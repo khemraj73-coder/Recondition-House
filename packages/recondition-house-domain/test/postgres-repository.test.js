@@ -9,12 +9,12 @@ const assetId = "44444444-4444-4444-8444-444444444444";
 const context = { tenantId, userId, branchId };
 const membership = { id: "m1", tenant_id: tenantId, user_id: userId, branch_id: null, role: "OWNER" };
 
-function poolWith(handler) {
+function poolWith(handler, member = membership) {
   const calls = [];
   const client = {
     async query(sql, params) {
       calls.push({ sql, params });
-      if (sql.startsWith("SELECT m.id")) return { rows: [membership] };
+      if (sql.startsWith("SELECT m.id")) return { rows: member ? [member] : [] };
       return handler(sql, params, calls);
     },
     release() { calls.push({ sql: "RELEASE" }); }
@@ -50,10 +50,9 @@ test("replays the same sale key and rejects a changed payload", async () => {
 });
 
 test("does not allow a user to operate outside a fixed branch membership", async () => {
-  const { pool } = poolWith(async () => ({ rows: [] }));
+  const { pool } = poolWith(async () => ({ rows: [] }), { ...membership, branch_id: "55555555-5555-4555-8555-555555555555" });
   const repo = new PostgresReconditionHouseRepository(pool);
-  const branchScoped = { ...context, membership: { ...membership, branch_id: "55555555-5555-4555-8555-555555555555" } };
-  await assert.rejects(repo.acquireAsset(branchScoped, { type: "SCOOTER", purchaseCostMinor: 100 }), { code: "BRANCH_ACCESS_DENIED" });
+  await assert.rejects(repo.acquireAsset(context, { type: "SCOOTER", purchaseCostMinor: 100 }), { code: "BRANCH_ACCESS_DENIED" });
 });
 
 test("validates branch context and monetary values before opening a transaction", async () => {
