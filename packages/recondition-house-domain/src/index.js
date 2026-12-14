@@ -28,6 +28,12 @@ export class ReconditionHouseStore {
   #idempotency = new Map();
   #sequence = 0;
   #id(prefix) { this.#sequence += 1; return prefix + "-" + String(this.#sequence).padStart(6, "0"); }
+  #replayOrConflict(key, fingerprint) {
+    const previous = this.#idempotency.get(key);
+    if (!previous) return null;
+    if (previous.fingerprint !== fingerprint) throw new DomainError("IDEMPOTENCY_CONFLICT", "Idempotency key was already used for a different transaction", 409);
+    return { ...previous.result, replayed: true };
+  }
 
   acquireVehicle(input = {}) {
     const type = required(input.type, "type").toUpperCase();
@@ -105,10 +111,13 @@ export class ReconditionHouseStore {
 
   sellHelmetStock(input = {}) {
     const key = required(input.idempotencyKey, "idempotencyKey");
-    if (this.#idempotency.has(key)) return { ...this.#idempotency.get(key), replayed: true };
-    const product = this.#accessories.get(required(input.sku, "sku").toUpperCase());
-    if (!product) throw new DomainError("SKU_NOT_FOUND", "Helmet SKU not found", 404);
+    const sku = required(input.sku, "sku").toUpperCase();
     const quantity = positive(input.quantity, "quantity");
+    const fingerprint = JSON.stringify({ operation: "HELMET_SALE", sku, quantity });
+    const replay = this.#replayOrConflict(key, fingerprint);
+    if (replay) return replay;
+    const product = this.#accessories.get(sku);
+    if (!product) throw new DomainError("SKU_NOT_FOUND", "Helmet SKU not found", 404);
     if (product.quantity < quantity) throw new DomainError("INSUFFICIENT_STOCK", "Not enough helmet stock");
     const totalMinor = product.unitPriceMinor * quantity;
     const costMinor = product.unitCostMinor * quantity;
@@ -116,17 +125,20 @@ export class ReconditionHouseStore {
     product.quantity -= quantity;
     const sale = { id: this.#id("SAL"), sku: product.sku, quantity, totalMinor, costMinor, profitMinor: totalMinor - costMinor, currency: product.currency, idempotencyKey: key, createdAt: new Date().toISOString() };
     this.#ledger.push({ id: this.#id("LED"), accessoryId: product.id, type: "HELMET_SALE", quantity: -quantity, amountMinor: totalMinor, currency: product.currency, reference: sale.id, createdAt: sale.createdAt });
-    this.#idempotency.set(key, sale);
+    this.#idempotency.set(key, { fingerprint, result: sale });
     return { ...sale, replayed: false };
   }
 
   sellAsset(input = {}) {
     const key = required(input.idempotencyKey, "idempotencyKey");
-    if (this.#idempotency.has(key)) return { ...this.#idempotency.get(key), replayed: true };
-    const asset = this.#assets.get(required(input.assetId, "assetId"));
+    const assetId = required(input.assetId, "assetId");
+    const salePriceMinor = positive(input.salePriceMinor, "salePriceMinor", true);
+    const fingerprint = JSON.stringify({ operation: "ASSET_SALE", assetId, salePriceMinor, buyerName: String(input.buyerName || "").trim() });
+    const replay = this.#replayOrConflict(key, fingerprint);
+    if (replay) return replay;
+    const asset = this.#assets.get(assetId);
     if (!asset) throw new DomainError("ASSET_NOT_FOUND", "Asset not found", 404);
     if (asset.status !== "IN_STOCK") throw new DomainError("ASSET_NOT_AVAILABLE", "This asset is already sold or reserved");
-    const salePriceMinor = positive(input.salePriceMinor, "salePriceMinor", true);
     const totalCostMinor = asset.purchaseCostMinor + asset.repairCostMinor;
     if (!Number.isSafeInteger(totalCostMinor)) throw new DomainError("AMOUNT_OVERFLOW", "Asset cost exceeds supported range");
     const sale = { id: this.#id("SAL"), assetId: asset.id, salePriceMinor, purchaseCostMinor: asset.purchaseCostMinor, repairCostMinor: asset.repairCostMinor, totalCostMinor, profitMinor: salePriceMinor - totalCostMinor, currency: asset.currency, buyerName: String(input.buyerName || "").trim(), idempotencyKey: key, createdAt: new Date().toISOString() };
@@ -134,7 +146,7 @@ export class ReconditionHouseStore {
     asset.soldAt = sale.createdAt;
     asset.sale = sale;
     this.#ledger.push({ id: this.#id("LED"), assetId: asset.id, type: "ASSET_SALE", amountMinor: salePriceMinor, currency: asset.currency, reference: sale.id, createdAt: sale.createdAt });
-    this.#idempotency.set(key, sale);
+    this.#idempotency.set(key, { fingerprint, result: sale });
     return { ...sale, replayed: false };
   }
 
