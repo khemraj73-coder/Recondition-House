@@ -501,7 +501,9 @@ export class PostgresReconditionHouseRepository {
       if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
       const result = await client.query(
         `SELECT s.id, s.sale_number, s.buyer_name, c.full_name AS customer_name, s.customer_id,
-                s.currency, s.total_minor, s.paid_minor, s.total_minor-s.paid_minor AS due_minor,
+                s.currency, s.total_minor, s.paid_minor,
+                COALESCE((SELECT SUM(r.amount_minor) FROM sale_refunds r WHERE r.tenant_id=s.tenant_id AND r.sale_id=s.id),0)::bigint AS refunded_minor,
+                s.total_minor-s.paid_minor AS due_minor,
                 s.status, s.created_at
            FROM sales s LEFT JOIN customers c ON c.tenant_id=s.tenant_id AND c.id=s.customer_id
           WHERE s.tenant_id=$1 AND s.branch_id=$2
@@ -560,6 +562,60 @@ export class PostgresReconditionHouseRepository {
          VALUES ($1,$2,'SALE_PAYMENT_RECORDED','SALE',$3,$4::jsonb)`,
         [tenantId, userId, saleId, JSON.stringify({ paymentId: payment.id, amountMinor, paymentMethod, dueMinor: updated.due_minor })]);
       return { ...payment, ...updated, replayed: false };
+    });
+  }
+
+
+  async recordSaleRefund(context, input = {}) {
+    const branchId = branchFrom(context);
+    const saleId = required(input.saleId, "saleId");
+    if (!UUID.test(saleId)) throw fail("INVALID_SALE_ID", "saleId must be a UUID");
+    const amountMinor = money(input.amountMinor, "amountMinor");
+    if (amountMinor < 1) throw fail("INVALID_REFUND_AMOUNT", "Refund amount must be greater than zero");
+    const idempotencyKey = required(input.idempotencyKey, "idempotencyKey");
+    if (idempotencyKey.length > 160) throw fail("INVALID_IDEMPOTENCY_KEY", "Idempotency key is too long");
+    const paymentMethod = String(input.paymentMethod || "CASH").toUpperCase();
+    if (!["CASH","BANK_TRANSFER","CARD","WALLET"].includes(paymentMethod)) throw fail("INVALID_PAYMENT_METHOD", "Unsupported refund method");
+    const reason = required(input.reason, "reason").slice(0, 240);
+    const reference = String(input.reference || "").trim().slice(0, 120);
+    const fingerprint = JSON.stringify({ saleId, amountMinor, paymentMethod, reason, reference });
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenantId + ":REFUND:" + idempotencyKey]);
+      const prior = await client.query(
+        "SELECT id, request_fingerprint, amount_minor, payment_method, reason, reference, created_at FROM sale_refunds WHERE tenant_id=$1 AND idempotency_key=$2 LIMIT 1",
+        [tenantId, idempotencyKey]);
+      if (prior.rows[0]) {
+        if (prior.rows[0].request_fingerprint !== fingerprint) throw fail("IDEMPOTENCY_CONFLICT", "Refund key was already used for a different request", 409);
+        return { ...prior.rows[0], replayed: true };
+      }
+      const found = await client.query(
+        "SELECT id, total_minor, paid_minor, currency, status FROM sales WHERE tenant_id=$1 AND branch_id=$2 AND id=$3 FOR UPDATE",
+        [tenantId, branchId, saleId]);
+      const sale = found.rows[0];
+      if (!sale) throw fail("SALE_NOT_FOUND", "Sale not found in this branch", 404);
+      if (sale.status !== "COMPLETED") throw fail("SALE_NOT_REFUNDABLE", "Only completed sales can be refunded", 409);
+      const previous = await client.query(
+        "SELECT COALESCE(SUM(amount_minor),0)::bigint AS refunded_minor FROM sale_refunds WHERE tenant_id=$1 AND sale_id=$2",
+        [tenantId, saleId]);
+      const refundable = BigInt(sale.paid_minor) - BigInt(previous.rows[0].refunded_minor);
+      if (BigInt(amountMinor) > refundable) throw fail("REFUND_EXCEEDS_PAID", "Refund cannot exceed the amount actually received and not previously refunded", 409);
+      const refund = (await client.query(
+        `INSERT INTO sale_refunds
+          (tenant_id, branch_id, sale_id, idempotency_key, request_fingerprint, amount_minor, currency, payment_method, reason, reference, issued_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         RETURNING id, sale_id, amount_minor, currency, payment_method, reason, reference, created_at`,
+        [tenantId, branchId, saleId, idempotencyKey, fingerprint, amountMinor, sale.currency, paymentMethod, reason, reference || null, userId])).rows[0];
+      await client.query(
+        `INSERT INTO cashbook_entries
+          (tenant_id, branch_id, entry_type, category, amount_minor, currency, payment_method, reference, notes, source_type, source_id, created_by)
+         VALUES ($1,$2,'EXPENSE','SALE_REFUND',$3,$4,$5,$6,$7,'SALE_REFUND',$8,$9)`,
+        [tenantId, branchId, amountMinor, sale.currency, paymentMethod, reference || null, reason, refund.id, userId]);
+      await client.query(
+        `INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1,$2,'SALE_REFUND_RECORDED','SALE',$3,$4::jsonb)`,
+        [tenantId, userId, saleId, JSON.stringify({ refundId: refund.id, amountMinor, paymentMethod, reason })]);
+      return { ...refund, refunded_minor: (BigInt(previous.rows[0].refunded_minor) + BigInt(amountMinor)).toString(), replayed: false };
     });
   }
 
@@ -643,11 +699,16 @@ export class PostgresReconditionHouseRepository {
       if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
       const result = await client.query(
         `SELECT c.id, c.full_name, c.phone,
-                COALESCE(SUM(s.total_minor),0)::bigint AS billed_minor,
-                COALESCE(SUM(s.paid_minor),0)::bigint AS paid_minor,
-                COALESCE(SUM(s.total_minor-s.paid_minor),0)::bigint AS due_minor
+                (COALESCE(SUM(s.total_minor),0)-COALESCE(SUM(COALESCE(rf.refunded_minor,0)),0))::bigint AS billed_minor,
+                (COALESCE(SUM(s.paid_minor),0)-COALESCE(SUM(COALESCE(rf.refunded_minor,0)),0))::bigint AS paid_minor,
+                COALESCE(SUM(s.total_minor-s.paid_minor),0)::bigint AS due_minor,
+                COALESCE(SUM(COALESCE(rf.refunded_minor,0)),0)::bigint AS refunded_minor
            FROM customers c LEFT JOIN sales s
              ON s.tenant_id=c.tenant_id AND s.customer_id=c.id AND s.branch_id=c.branch_id AND s.status='COMPLETED'
+           LEFT JOIN (
+             SELECT tenant_id,sale_id,SUM(amount_minor)::bigint AS refunded_minor
+               FROM sale_refunds GROUP BY tenant_id,sale_id
+           ) rf ON rf.tenant_id=s.tenant_id AND rf.sale_id=s.id
           WHERE c.tenant_id=$1 AND c.branch_id=$2
           GROUP BY c.id ORDER BY c.full_name LIMIT 500`,
         [tenantId, branchId]);

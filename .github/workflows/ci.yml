@@ -52,6 +52,8 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/004_finance_payments_cashbook.sql
       - name: Apply customer ledger and invoice numbering migration
         run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/005_customer_ledger_invoice_numbers.sql
+      - name: Apply sale refunds migration
+        run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/006_sale_refunds.sql
       - name: Verify tenant isolation with non-owner database role
         run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/test/postgres-rls.integration.sql
       - name: Verify authenticated API against PostgreSQL as non-owner role

@@ -141,14 +141,38 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
       body:JSON.stringify({amountMinor:100001,paymentMethod:"CASH",idempotencyKey:"overpay-"+randomUUID()})
     });
     assert.equal(overpayment.status,409);
+    const refundKey = "sale-refund-" + randomUUID();
+    const refundResponse = await fetch(base + "/api/finance/sales/" + saleId + "/refunds", {
+      method:"POST", headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({amountMinor:10000,paymentMethod:"CASH",reason:"Integration refund",idempotencyKey:refundKey})
+    });
+    const refundText = await refundResponse.text();
+    assert.equal(refundResponse.status,201,refundText);
+    assert.equal(Number(JSON.parse(refundText).refund.refunded_minor),10000);
+    const refundReplay = await fetch(base + "/api/finance/sales/" + saleId + "/refunds", {
+      method:"POST", headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({amountMinor:10000,paymentMethod:"CASH",reason:"Integration refund",idempotencyKey:refundKey})
+    });
+    assert.equal(refundReplay.status,201);
+    assert.equal((await refundReplay.json()).refund.replayed,true);
+    const excessRefund = await fetch(base + "/api/finance/sales/" + saleId + "/refunds", {
+      method:"POST", headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({amountMinor:60001,paymentMethod:"CASH",reason:"Too much",idempotencyKey:"excess-refund-"+randomUUID()})
+    });
+    assert.equal(excessRefund.status,409);
     const financeSales = await fetch(base + "/api/finance/sales",{headers:{cookie}});
     assert.equal(financeSales.status,200);
     const financeSaleRows = (await financeSales.json()).sales;
     assert.equal(Number(financeSaleRows[0].due_minor),80000);
+    assert.equal(Number(financeSaleRows[0].refunded_minor),10000);
     assert.equal(financeSaleRows[0].customer_name,"Finance Test Customer");
     const customerBalances = await fetch(base+"/api/finance/customers",{headers:{cookie}});
     assert.equal(customerBalances.status,200);
-    assert.equal(Number((await customerBalances.json()).customers[0].due_minor),80000);
+    const customerBalanceRow=(await customerBalances.json()).customers[0];
+    assert.equal(Number(customerBalanceRow.due_minor),80000);
+    assert.equal(Number(customerBalanceRow.billed_minor),140000);
+    assert.equal(Number(customerBalanceRow.paid_minor),60000);
+    assert.equal(Number(customerBalanceRow.refunded_minor),10000);
     const expenseResponse = await fetch(base + "/api/finance/expenses", {
       method:"POST", headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({category:"SHOP_RENT",amountMinor:25000,currency:"NPR",paymentMethod:"CASH",notes:"Test rent"})
@@ -157,8 +181,9 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     const cashbookResponse = await fetch(base + "/api/finance/cashbook",{headers:{cookie}});
     assert.equal(cashbookResponse.status,200);
     const cashbookEntries = (await cashbookResponse.json()).entries;
-    assert.equal(cashbookEntries.length,3);
-    assert.deepEqual(cashbookEntries.map(x=>x.entry_type).sort(),["EXPENSE","INCOME","INCOME"]);
+    assert.equal(cashbookEntries.length,4);
+    assert.deepEqual(cashbookEntries.map(x=>x.entry_type).sort(),["EXPENSE","EXPENSE","INCOME","INCOME"]);
+    assert.equal(cashbookEntries.filter(x=>x.category==="SALE_REFUND").length,1);
     const finalList = await fetch(base + "/api/assets",{headers:{cookie}});
     const finalAssets = (await finalList.json()).assets;
     assert.equal(finalAssets[0].status,"SOLD");
@@ -199,7 +224,7 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
 
     const audit = await adminPool.query("SELECT count(*)::int AS count FROM audit_log WHERE tenant_id=$1", [tenantId]);
     const movements = await adminPool.query("SELECT count(*)::int AS count FROM inventory_movements WHERE tenant_id=$1", [tenantId]);
-    assert.equal(audit.rows[0].count,11);
+    assert.equal(audit.rows[0].count,12);
     assert.equal(movements.rows[0].count,4);
   } finally {
     await new Promise(resolve => server.close(resolve));
