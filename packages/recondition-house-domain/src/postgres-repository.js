@@ -113,7 +113,12 @@ export class PostgresReconditionHouseRepository {
     const idempotencyKey = required(input.idempotencyKey, "idempotencyKey");
     const salePriceMinor = money(input.salePriceMinor, "salePriceMinor");
     const buyerName = String(input.buyerName || "").trim();
-    const fingerprint = JSON.stringify({ operation: "ASSET_SALE", assetId, salePriceMinor, buyerName });
+    const customerId = input.customerId ? required(input.customerId, "customerId") : null;
+    const initialPaymentMinor = input.initialPaymentMinor === undefined ? 0 : money(input.initialPaymentMinor, "initialPaymentMinor");
+    if (initialPaymentMinor > salePriceMinor) throw fail("PAYMENT_EXCEEDS_TOTAL", "Initial payment cannot exceed the sale total");
+    const paymentMethod = String(input.paymentMethod || "CASH").toUpperCase();
+    if (initialPaymentMinor > 0 && !["CASH","BANK","CARD","WALLET","OTHER"].includes(paymentMethod)) throw fail("INVALID_PAYMENT_METHOD", "Unsupported payment method");
+    const fingerprint = JSON.stringify({ operation: "ASSET_SALE", assetId, salePriceMinor, buyerName, customerId, initialPaymentMinor, paymentMethod });
     return withTenantTransaction(this.pool, context, async ({ client, tenantId, userId, membership }) => {
       if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
       // Serialize attempts using this key within the tenant before looking up or
@@ -147,7 +152,6 @@ export class PostgresReconditionHouseRepository {
       if (asset.currency !== (input.currency || asset.currency)) throw fail("CURRENCY_MISMATCH", "Sale currency must match asset currency");
       const totalCostMinor = Number(asset.purchase_cost_minor) + Number(asset.repair_cost_minor);
       if (!Number.isSafeInteger(totalCostMinor)) throw fail("AMOUNT_OVERFLOW", "Asset cost exceeds supported range");
-      const customerId = input.customerId ? required(input.customerId, "customerId") : null;
       if (customerId) {
         const customer = await client.query("SELECT id FROM customers WHERE tenant_id=$1 AND branch_id=$2 AND id=$3", [tenantId, branchId, customerId]);
         if (!customer.rows[0]) throw fail("CUSTOMER_NOT_FOUND", "Customer not found in this branch", 404);
@@ -160,10 +164,6 @@ export class PostgresReconditionHouseRepository {
          RETURNING last_number`, [tenantId, branchId]);
       const branch = await client.query("SELECT code FROM branches WHERE tenant_id=$1 AND id=$2", [tenantId, branchId]);
       const saleNumber = "RH-" + branch.rows[0].code + "-" + String(counter.rows[0].last_number).padStart(6, "0");
-      const initialPaymentMinor = input.initialPaymentMinor === undefined ? 0 : money(input.initialPaymentMinor, "initialPaymentMinor");
-      if (initialPaymentMinor > salePriceMinor) throw fail("PAYMENT_EXCEEDS_TOTAL", "Initial payment cannot exceed the sale total");
-      const paymentMethod = String(input.paymentMethod || "CASH").toUpperCase();
-      if (initialPaymentMinor > 0 && !["CASH","BANK","CARD","WALLET","OTHER"].includes(paymentMethod)) throw fail("INVALID_PAYMENT_METHOD", "Unsupported payment method");
       const saleId = randomUUID();
       const inserted = await client.query(
         `INSERT INTO sales
@@ -542,11 +542,17 @@ export class PostgresReconditionHouseRepository {
           ORDER BY created_at DESC LIMIT 500`,
         [tenantId, branchId]);
       const customers = await client.query(
-        `SELECT c.id, c.full_name, c.phone, COALESCE(SUM(s.total_minor),0)::bigint AS billed_minor,
-                COALESCE(SUM(p.amount_minor),0)::bigint AS paid_minor,
-                (COALESCE(SUM(s.total_minor),0)-COALESCE(SUM(p.amount_minor),0))::bigint AS due_minor
-           FROM customers c LEFT JOIN sales s ON s.tenant_id=c.tenant_id AND s.customer_id=c.id AND s.status='COMPLETED'
-           LEFT JOIN sale_payments p ON p.tenant_id=s.tenant_id AND p.sale_id=s.id
+        `SELECT c.id, c.full_name, c.phone, COALESCE(SUM(x.total_minor),0)::bigint AS billed_minor,
+                COALESCE(SUM(x.paid_minor),0)::bigint AS paid_minor,
+                COALESCE(SUM(x.due_minor),0)::bigint AS due_minor
+           FROM customers c LEFT JOIN (
+             SELECT s.tenant_id, s.customer_id, s.total_minor,
+                    COALESCE(SUM(p.amount_minor),0)::bigint AS paid_minor,
+                    (s.total_minor-COALESCE(SUM(p.amount_minor),0))::bigint AS due_minor
+               FROM sales s LEFT JOIN sale_payments p ON p.tenant_id=s.tenant_id AND p.sale_id=s.id
+              WHERE s.tenant_id=$1 AND s.branch_id=$2 AND s.status='COMPLETED'
+              GROUP BY s.id
+           ) x ON x.tenant_id=c.tenant_id AND x.customer_id=c.id
           WHERE c.tenant_id=$1 AND c.branch_id=$2 GROUP BY c.id ORDER BY c.full_name LIMIT 500`,
         [tenantId, branchId]);
       return { sales: sales.rows, cashbook: entries.rows, customers: customers.rows, totals: cashbook.rows[0] };
