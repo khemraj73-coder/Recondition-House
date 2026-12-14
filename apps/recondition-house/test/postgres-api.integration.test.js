@@ -127,6 +127,7 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     await new Promise(resolve => server.close(resolve));
     await adminPool.query("DELETE FROM payroll_drafts WHERE tenant_id=$1",[tenantId]);
     await adminPool.query("DELETE FROM sale_lines WHERE tenant_id=$1",[tenantId]);
+    await adminPool.query("DELETE FROM inventory_movements WHERE tenant_id=$1",[tenantId]);
     await adminPool.query("DELETE FROM tenants WHERE id=$1",[tenantId]);
     await adminPool.query("DELETE FROM users WHERE id=$1",[userId]);
   }
