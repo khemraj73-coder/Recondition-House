@@ -57,7 +57,7 @@ CREATE TABLE cashbook_entries (
   reference text,
   created_by uuid REFERENCES users(id),
   created_at timestamptz NOT NULL DEFAULT now(),
-  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id),
+  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id) ON DELETE CASCADE,
   FOREIGN KEY (sale_payment_id) REFERENCES sale_payments(id) ON DELETE SET NULL
 );
 
