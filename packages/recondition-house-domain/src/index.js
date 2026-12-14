@@ -112,7 +112,7 @@ export class ReconditionHouseStore {
     if (product.quantity < quantity) throw new DomainError("INSUFFICIENT_STOCK", "Not enough helmet stock");
     const totalMinor = product.unitPriceMinor * quantity;
     const costMinor = product.unitCostMinor * quantity;
-    if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(costMinor)) throw new DomainError("AMOUNT_OVERFLOW", "Transaction amount exceeds supported range");
+    if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(costMinor) || !Number.isSafeInteger(totalMinor - costMinor)) throw new DomainError("AMOUNT_OVERFLOW", "Transaction amount exceeds supported range");
     product.quantity -= quantity;
     const sale = { id: this.#id("SAL"), sku: product.sku, quantity, totalMinor, costMinor, profitMinor: totalMinor - costMinor, currency: product.currency, idempotencyKey: key, createdAt: new Date().toISOString() };
     this.#ledger.push({ id: this.#id("LED"), accessoryId: product.id, type: "HELMET_SALE", quantity: -quantity, amountMinor: totalMinor, currency: product.currency, reference: sale.id, createdAt: sale.createdAt });
@@ -187,7 +187,7 @@ export class ReconditionHouseStore {
     const deductionMinor = positive(input.deductionMinor ?? 0, "deductionMinor", true);
     const grossMinor = staff.salaryMinor + bonusMinor;
     const netMinor = grossMinor - deductionMinor;
-    if (!Number.isSafeInteger(grossMinor) || netMinor < 0) throw new DomainError("INVALID_PAYROLL", "Payroll amount is invalid");
+    if (!Number.isSafeInteger(grossMinor) || !Number.isSafeInteger(netMinor) || netMinor < 0) throw new DomainError("INVALID_PAYROLL", "Payroll amount is invalid");
     const record = { id: this.#id("PAY"), staffId: staff.id, period, baseSalaryMinor: staff.salaryMinor, bonusMinor, deductionMinor, netMinor, currency: staff.currency, status: "DRAFT", createdAt: new Date().toISOString() };
     this.#payroll.set(key, record);
     return { ...record };
