@@ -37,7 +37,7 @@ test("acquires an asset and writes inventory movement plus audit in one transact
 });
 
 test("replays the same sale key and rejects a changed payload", async () => {
-  const prior = { id: "sale-1", idempotency_fingerprint: JSON.stringify({ operation: "ASSET_SALE", assetId, salePriceMinor: 20000, buyerName: "Ram" }), total_minor: 20000, currency: "NPR" };
+  const prior = { id: "sale-1", idempotency_fingerprint: JSON.stringify({ operation: "ASSET_SALE", assetId, salePriceMinor: 20000, buyerName: "Ram", customerId: null, initialPaymentMinor: 0, paymentMethod: "CASH" }), total_minor: 20000, currency: "NPR" };
   const { pool, calls } = poolWith(async (sql) => {
     if (sql.startsWith("SELECT s.id")) return { rows: [prior] };
     return { rows: [] };
