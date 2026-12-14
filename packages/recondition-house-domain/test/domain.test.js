@@ -60,3 +60,30 @@ test("rejects helmet stock quantity and receipt-value overflow", () => {
   assert.throws(() => store.addHelmetStock({ sku: "OVERFLOW", name: "Test Helmet", quantity: 1, unitCostMinor: 0, unitPriceMinor: 0 }), /stock exceeds supported range/);
   assert.throws(() => store.addHelmetStock({ sku: "VALUE", name: "Expensive Helmet", quantity: 2, unitCostMinor: Number.MAX_SAFE_INTEGER, unitPriceMinor: 1 }), /receipt value exceeds supported range/);
 });
+
+test("rejects idempotency key reuse with a different helmet sale payload", () => {
+  const store = new ReconditionHouseStore();
+  store.addHelmetStock({ sku: "HELM-02", name: "Helmet", quantity: 10, unitCostMinor: 100, unitPriceMinor: 150 });
+  store.sellHelmetStock({ sku: "HELM-02", quantity: 2, idempotencyKey: "shared-key" });
+  assert.throws(() => store.sellHelmetStock({ sku: "HELM-02", quantity: 3, idempotencyKey: "shared-key" }), error => error.code === "IDEMPOTENCY_CONFLICT" && error.statusCode === 409);
+  assert.equal(store.listHelmetStock()[0].quantity, 8);
+});
+
+test("prevents idempotency keys being reused across asset and helmet transactions", () => {
+  const store = new ReconditionHouseStore();
+  store.addHelmetStock({ sku: "HELM-03", name: "Helmet", quantity: 5, unitCostMinor: 100, unitPriceMinor: 150 });
+  const bike = store.acquireVehicle({ type: "MOTORCYCLE", title: "Bike", purchaseCostMinor: 10000 });
+  store.sellHelmetStock({ sku: "HELM-03", quantity: 1, idempotencyKey: "cross-operation" });
+  assert.throws(() => store.sellAsset({ assetId: bike.id, salePriceMinor: 12000, idempotencyKey: "cross-operation" }), error => error.code === "IDEMPOTENCY_CONFLICT");
+  assert.equal(store.listAssets()[0].status, "IN_STOCK");
+});
+
+test("rejects idempotency key reuse for a different vehicle or sale amount", () => {
+  const store = new ReconditionHouseStore();
+  const first = store.acquireVehicle({ type: "MOTORCYCLE", title: "First", purchaseCostMinor: 10000 });
+  const second = store.acquireVehicle({ type: "SCOOTER", title: "Second", purchaseCostMinor: 12000 });
+  store.sellAsset({ assetId: first.id, salePriceMinor: 15000, idempotencyKey: "asset-key" });
+  assert.throws(() => store.sellAsset({ assetId: second.id, salePriceMinor: 15000, idempotencyKey: "asset-key" }), error => error.code === "IDEMPOTENCY_CONFLICT");
+  assert.throws(() => store.sellAsset({ assetId: first.id, salePriceMinor: 16000, idempotencyKey: "asset-key" }), error => error.code === "IDEMPOTENCY_CONFLICT");
+  assert.equal(store.listAssets()[1].status, "IN_STOCK");
+});
