@@ -74,6 +74,10 @@ After setup, the application uses an HttpOnly, SameSite=Strict session cookie. P
 - GET|POST /api/payroll
 - GET|POST /api/customers
 - GET /api/finance/customers
+- GET /api/finance/sales
+- POST /api/finance/sales/:saleId/payments
+- GET /api/finance/cashbook
+- POST /api/finance/expenses
 
 Tenant, user and branch identifiers are derived from the authenticated server-side session. Do not add endpoints that accept those identifiers from request bodies.
 
