@@ -104,6 +104,12 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         }
       }
 
+      if (req.method === "GET" && path === "/api/setup/status") {
+        const result = await pool.query("SELECT EXISTS (SELECT 1 FROM tenants) AS initialized");
+        json(res, 200, { setupRequired: !result.rows[0].initialized });
+        return true;
+      }
+
       if (req.method === "GET" && path === "/api/health") {
         await pool.query("SELECT 1");
         json(res, 200, { status: "ok", database: "connected" });
