@@ -82,6 +82,14 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     });
     assert.equal(switchBack.status,200);
 
+    const customerResponse = await fetch(base+"/api/customers",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({fullName:"Finance Test Customer",phone:"9800000000"})
+    });
+    const customerText = await customerResponse.text();
+    assert.equal(customerResponse.status,201,customerText);
+    const customerId = JSON.parse(customerText).customer.id;
+
     const created = await fetch(base + "/api/assets", {
       method:"POST", headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({type:"MOTORCYCLE",title:"Integration Honda",make:"Honda",model:"Shine",purchaseCostMinor:123450,currency:"NPR"})
@@ -104,12 +112,14 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
 
     const sold = await fetch(base + "/api/assets/"+assetId+"/sell",{
       method:"POST",headers:{"content-type":"application/json",cookie},
-      body:JSON.stringify({salePriceMinor:150000,buyerName:"Test Buyer",idempotencyKey:"api-sale-"+randomUUID()})
+      body:JSON.stringify({salePriceMinor:150000,buyerName:"Test Buyer",customerId,initialPaymentMinor:20000,paymentMethod:"CASH",idempotencyKey:"api-sale-"+randomUUID()})
     });
     const soldText = await sold.text();
     assert.equal(sold.status,200,soldText);
     const saleBody = JSON.parse(soldText);
     assert.equal(Number(saleBody.sale.profitMinor),25550);
+    assert.equal(saleBody.sale.sale_number,"RH-MAIN-000001");
+    assert.equal(Number(saleBody.sale.due_minor),130000);
 
     const saleId = saleBody.sale.id;
     const paymentKey = "sale-payment-" + randomUUID();
@@ -119,7 +129,7 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     });
     const paymentText = await paymentResponse.text();
     assert.equal(paymentResponse.status,201,paymentText);
-    assert.equal(Number(JSON.parse(paymentText).payment.due_minor),100000);
+    assert.equal(Number(JSON.parse(paymentText).payment.due_minor),80000);
     const paymentReplay = await fetch(base + "/api/finance/sales/" + saleId + "/payments", {
       method:"POST", headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({amountMinor:50000,paymentMethod:"CASH",idempotencyKey:paymentKey})
@@ -133,7 +143,12 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     assert.equal(overpayment.status,409);
     const financeSales = await fetch(base + "/api/finance/sales",{headers:{cookie}});
     assert.equal(financeSales.status,200);
-    assert.equal(Number((await financeSales.json()).sales[0].due_minor),100000);
+    const financeSaleRows = (await financeSales.json()).sales;
+    assert.equal(Number(financeSaleRows[0].due_minor),80000);
+    assert.equal(financeSaleRows[0].customer_name,"Finance Test Customer");
+    const customerBalances = await fetch(base+"/api/finance/customers",{headers:{cookie}});
+    assert.equal(customerBalances.status,200);
+    assert.equal(Number((await customerBalances.json()).customers[0].due_minor),80000);
     const expenseResponse = await fetch(base + "/api/finance/expenses", {
       method:"POST", headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({category:"SHOP_RENT",amountMinor:25000,currency:"NPR",paymentMethod:"CASH",notes:"Test rent"})
@@ -142,8 +157,8 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     const cashbookResponse = await fetch(base + "/api/finance/cashbook",{headers:{cookie}});
     assert.equal(cashbookResponse.status,200);
     const cashbookEntries = (await cashbookResponse.json()).entries;
-    assert.equal(cashbookEntries.length,2);
-    assert.deepEqual(cashbookEntries.map(x=>x.entry_type).sort(),["EXPENSE","INCOME"]);
+    assert.equal(cashbookEntries.length,3);
+    assert.deepEqual(cashbookEntries.map(x=>x.entry_type).sort(),["EXPENSE","INCOME","INCOME"]);
     const finalList = await fetch(base + "/api/assets",{headers:{cookie}});
     const finalAssets = (await finalList.json()).assets;
     assert.equal(finalAssets[0].status,"SOLD");
@@ -184,7 +199,7 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
 
     const audit = await adminPool.query("SELECT count(*)::int AS count FROM audit_log WHERE tenant_id=$1", [tenantId]);
     const movements = await adminPool.query("SELECT count(*)::int AS count FROM inventory_movements WHERE tenant_id=$1", [tenantId]);
-    assert.equal(audit.rows[0].count,10);
+    assert.equal(audit.rows[0].count,11);
     assert.equal(movements.rows[0].count,4);
   } finally {
     await new Promise(resolve => server.close(resolve));
