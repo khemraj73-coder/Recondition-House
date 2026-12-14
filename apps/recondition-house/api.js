@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { PostgresReconditionHouseRepository } from "../../packages/recondition-house-domain/src/postgres-repository.js";
+import { withTenantTransaction } from "../../packages/recondition-house-domain/src/postgres.js";
 
 const scrypt = promisify(scryptCallback);
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -58,21 +59,27 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
     const token = parseCookies(req.headers.cookie)[COOKIE];
     if (!token || token.length < 32 || token.length > 256) return null;
     const result = await pool.query(
-      `SELECT s.id AS session_id, s.user_id, s.tenant_id, s.branch_id, u.email, u.display_name,
-              t.legal_name, b.name AS branch_name, m.role
-         FROM sessions s
-         JOIN users u ON u.id = s.user_id
-         JOIN tenants t ON t.id = s.tenant_id
-         JOIN branches b ON b.id = s.branch_id AND b.tenant_id = s.tenant_id
-         JOIN memberships m ON m.tenant_id = s.tenant_id AND m.user_id = s.user_id
-           AND (m.branch_id IS NULL OR m.branch_id = s.branch_id)
+      `SELECT s.id AS session_id, s.user_id, s.tenant_id, s.branch_id, u.email, u.display_name
+         FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.token_hash = $1 AND s.revoked_at IS NULL
-          AND s.expires_at > now() AND u.disabled_at IS NULL AND b.is_active = true
+          AND s.expires_at > now() AND u.disabled_at IS NULL
         LIMIT 1`,
       [hashToken(token)]
     );
     const row = result.rows[0];
-    return row ? { ...safeUser(row), userId: row.user_id, sessionId: row.session_id } : null;
+    if (!row) return null;
+    const scoped = await withTenantTransaction(pool, { tenantId: row.tenant_id, userId: row.user_id }, async ({ client, membership }) => {
+      if (membership.branch_id && membership.branch_id !== row.branch_id) return null;
+      const branch = await client.query(
+        "SELECT id, name FROM branches WHERE tenant_id=$1 AND id=$2 AND is_active=true",
+        [row.tenant_id, row.branch_id]
+      );
+      return branch.rows[0] ? { role: membership.role, branchName: branch.rows[0].name } : null;
+    });
+    if (!scoped) return null;
+    return { userId: row.user_id, sessionId: row.session_id, tenantId: row.tenant_id,
+      branchId: row.branch_id, email: row.email, displayName: row.display_name,
+      role: scoped.role, branchName: scoped.branchName };
   }
 
   async function issueSession(userId, tenantId, branchId, res) {
@@ -121,8 +128,13 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         try {
           await client.query("BEGIN"); open = true;
           const existing = await client.query("SELECT id FROM tenants LIMIT 1");
-          if (existing.rows.length) return json(res, 409, { error: "Initial setup has already been completed", code: "ALREADY_BOOTSTRAPPED" }), true;
+          if (existing.rows.length) {
+            await client.query("ROLLBACK"); open = false;
+            json(res, 409, { error: "Initial setup has already been completed", code: "ALREADY_BOOTSTRAPPED" });
+            return true;
+          }
           const tenant = (await client.query("INSERT INTO tenants (legal_name, slug) VALUES ($1,$2) RETURNING id", [legalName, slug])).rows[0];
+          await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
           const branch = (await client.query("INSERT INTO branches (tenant_id, code, name) VALUES ($1,'MAIN','Main Branch') RETURNING id", [tenant.id])).rows[0];
           const user = (await client.query("INSERT INTO users (email,password_hash,display_name) VALUES ($1,$2,$3) RETURNING id", [email,password,displayName])).rows[0];
           await client.query("INSERT INTO memberships (tenant_id,user_id,branch_id,role) VALUES ($1,$2,$3,'OWNER')", [tenant.id,user.id,branch.id]);
@@ -139,30 +151,28 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
       if (req.method === "POST" && path === "/api/auth/login") {
         const body = await readBody(req);
         const email = emailValue(body.email);
-        const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "unknown").split(",")[0].trim();
+        const ip = String(req.socket?.remoteAddress || "unknown");
         const key = ip + ":" + email;
         const attempts = loginAttempts.get(key) || { count: 0, resetAt: Date.now() + 15 * 60 * 1000 };
         if (attempts.resetAt < Date.now()) { attempts.count = 0; attempts.resetAt = Date.now() + 15 * 60 * 1000; }
         if (attempts.count >= 10) return json(res, 429, { error: "Too many login attempts. Try again later.", code: "RATE_LIMITED" }), true;
-        const result = await pool.query(
-          `SELECT u.id AS user_id, u.email, u.display_name, u.password_hash,
-                  t.id AS tenant_id, t.legal_name, b.id AS branch_id, b.name AS branch_name, m.role
-             FROM users u JOIN memberships m ON m.user_id=u.id
-             JOIN tenants t ON t.id=m.tenant_id
-             JOIN branches b ON b.tenant_id=t.id AND b.is_active=true
-               AND (m.branch_id IS NULL OR m.branch_id=b.id)
-            WHERE lower(u.email)=lower($1) AND u.disabled_at IS NULL
-            ORDER BY m.created_at, b.created_at LIMIT 1`,
+        const userResult = await pool.query(
+          "SELECT id AS user_id, email, display_name, password_hash FROM users WHERE lower(email)=lower($1) AND disabled_at IS NULL LIMIT 1",
           [email]
         );
-        const row = result.rows[0];
-        if (!row || !(await verifyPassword(body.password, row.password_hash))) {
+        const user = userResult.rows[0];
+        if (!user || !(await verifyPassword(body.password, user.password_hash))) {
           attempts.count++; loginAttempts.set(key, attempts);
           return json(res, 401, { error: "Email or password is incorrect", code: "INVALID_CREDENTIALS" }), true;
         }
+        const membershipResult = await pool.query("SELECT * FROM auth_memberships_for_user($1) ORDER BY legal_name, branch_name LIMIT 1", [user.user_id]);
+        const membership = membershipResult.rows[0];
+        if (!membership) return json(res, 403, { error: "This account has no active branch membership", code: "NO_ACTIVE_MEMBERSHIP" }), true;
         loginAttempts.delete(key);
-        await issueSession(row.user_id, row.tenant_id, row.branch_id, res);
-        json(res, 200, { user: safeUser(row) });
+        await issueSession(user.user_id, membership.tenant_id, membership.branch_id, res);
+        json(res, 200, { user: { id: user.user_id, email: user.email, displayName: user.display_name,
+          tenantId: membership.tenant_id, tenantName: membership.legal_name, branchId: membership.branch_id,
+          branchName: membership.branch_name, role: membership.role } });
         return true;
       }
 
