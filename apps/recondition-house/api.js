@@ -301,6 +301,21 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         json(res, 201, { payroll: await repository.createPayrollDraft(context, await readBody(req)) });
         return true;
       }
+      if (req.method === "GET" && path === "/api/customers") {
+        if (![ "OWNER","ADMIN","MANAGER","SALES","ACCOUNTANT" ].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 200, { customers: await repository.listCustomers(context) });
+        return true;
+      }
+      if (req.method === "POST" && path === "/api/customers") {
+        if (![ "OWNER","ADMIN","MANAGER","SALES","ACCOUNTANT" ].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 201, { customer: await repository.createCustomer(context, await readBody(req)) });
+        return true;
+      }
+      if (req.method === "GET" && path === "/api/finance/customers") {
+        if (![ "OWNER","ADMIN","MANAGER","SALES","ACCOUNTANT" ].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        json(res, 200, { customers: await repository.listCustomerBalances(context) });
+        return true;
+      }
       if (req.method === "GET" && path === "/api/finance/sales") {
         if (!["OWNER","ADMIN","MANAGER","SALES","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
         json(res, 200, { sales: await repository.listFinanceSales(context) });
