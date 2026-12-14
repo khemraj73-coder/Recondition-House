@@ -571,7 +571,12 @@ export class PostgresReconditionHouseRepository {
       if (membership.branch_id && membership.branch_id !== branchId) throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [tenantId + ":payment:" + idempotencyKey]);
       const prior = await client.query("SELECT id, sale_id, amount_minor, method FROM sale_payments WHERE tenant_id=$1 AND idempotency_key=$2", [tenantId, idempotencyKey]);
-      if (prior.rows[0]) return { ...prior.rows[0], replayed: true };
+      if (prior.rows[0]) {
+        if (prior.rows[0].sale_id !== saleId || Number(prior.rows[0].amount_minor) !== amountMinor || prior.rows[0].method !== method) {
+          throw fail("IDEMPOTENCY_CONFLICT", "Payment idempotency key was already used for a different payment", 409);
+        }
+        return { ...prior.rows[0], replayed: true };
+      }
       const sale = await client.query("SELECT id, sale_number, total_minor, currency FROM sales WHERE tenant_id=$1 AND branch_id=$2 AND id=$3 AND status='COMPLETED' FOR UPDATE", [tenantId, branchId, saleId]);
       if (!sale.rows[0]) throw fail("SALE_NOT_FOUND", "Sale not found in this branch", 404);
       const paid = await client.query("SELECT COALESCE(SUM(amount_minor),0)::bigint AS paid_minor FROM sale_payments WHERE tenant_id=$1 AND sale_id=$2", [tenantId, saleId]);
