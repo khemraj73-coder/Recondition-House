@@ -66,6 +66,12 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     assert.equal(listed.status,200);
     assert.equal((await listed.json()).assets.length,1);
 
+    const repair = await fetch(base + "/api/assets/"+assetId+"/repairs",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({amountMinor:1000,note:"Integration service"})
+    });
+    assert.equal(repair.status,201,await repair.text());
+
     const sold = await fetch(base + "/api/assets/"+assetId+"/sell",{
       method:"POST",headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({salePriceMinor:150000,buyerName:"Test Buyer",idempotencyKey:"api-sale-"+randomUUID()})
@@ -73,11 +79,43 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     const soldText = await sold.text();
     assert.equal(sold.status,200,soldText);
     const saleBody = JSON.parse(soldText);
-    assert.equal(Number(saleBody.sale.profitMinor),26550);
+    assert.equal(Number(saleBody.sale.profitMinor),25550);
 
     const finalList = await fetch(base + "/api/assets",{headers:{cookie}});
     const finalAssets = (await finalList.json()).assets;
     assert.equal(finalAssets[0].status,"SOLD");
+
+    const helmetReceipt = await fetch(base+"/api/helmets",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({sku:"HELMET-TEST",name:"Test Helmet",quantity:5,unitCostMinor:2000,unitPriceMinor:3500,currency:"NPR"})
+    });
+    assert.equal(helmetReceipt.status,201,await helmetReceipt.text());
+    const helmetSale = await fetch(base+"/api/helmets/HELMET-TEST/sell",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({quantity:2,idempotencyKey:"helmet-sale-"+randomUUID()})
+    });
+    assert.equal(helmetSale.status,200,await helmetSale.text());
+    const helmetStock = await fetch(base+"/api/helmets",{headers:{cookie}});
+    assert.equal(Number((await helmetStock.json()).helmets[0].quantity),3);
+
+    const staffResponse = await fetch(base+"/api/staff",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({employeeCode:"EMP-API-1",fullName:"Integration Staff",roleTitle:"SALES",salaryMinor:4000000,currency:"NPR"})
+    });
+    assert.equal(staffResponse.status,201,await staffResponse.text());
+    const staffBody = await staffResponse.json();
+    const attendanceResponse = await fetch(base+"/api/attendance",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({staffId:staffBody.staff.id,date:"2026-12-14",status:"PRESENT"})
+    });
+    assert.equal(attendanceResponse.status,201,await attendanceResponse.text());
+    const payrollResponse = await fetch(base+"/api/payroll",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({staffId:staffBody.staff.id,period:"2026-12",bonusMinor:50000,deductionMinor:10000})
+    });
+    assert.equal(payrollResponse.status,201,await payrollResponse.text());
+    const payrollBody = await payrollResponse.json();
+    assert.equal(Number(payrollBody.payroll.net_minor),4040000);
 
     const audit = await adminPool.query("SELECT count(*)::int AS count FROM audit_log WHERE tenant_id=$1", [tenantId]);
     const movements = await adminPool.query("SELECT count(*)::int AS count FROM inventory_movements WHERE tenant_id=$1", [tenantId]);
