@@ -20,6 +20,7 @@ Run migrations 001, 002 and 003 as a trusted migration owner. Migration 003 gran
 psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/001_initial_schema.sql
 psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/002_sales_idempotency_fingerprint.sql
 psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/003_persistent_sessions.sql
+psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/004_finance_foundation.sql
 \`\`\`
 
 The runtime role must remain a non-owner with no RLS bypass. Never use the migration-owner credentials in the application process.
