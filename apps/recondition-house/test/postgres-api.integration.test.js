@@ -23,7 +23,6 @@ const appPool = new Pool({
 test("authenticated API persists and sells a vehicle through non-owner RLS role", async t => {
   const tenantId = randomUUID();
   const branchId = randomUUID();
-  const otherBranchId = randomUUID();
   const userId = randomUUID();
   const slug = "api-" + randomUUID().slice(0, 8);
   const email = slug + "@example.test";
@@ -34,7 +33,6 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
 
   await adminPool.query("INSERT INTO tenants (id,legal_name,slug) VALUES ($1,$2,$3)", [tenantId,"API Integration Tenant",slug]);
   await adminPool.query("INSERT INTO branches (id,tenant_id,code,name) VALUES ($1,$2,'MAIN','Main Branch')", [branchId,tenantId]);
-  await adminPool.query("INSERT INTO branches (id,tenant_id,code,name) VALUES ($1,$2,'SECOND','Second Branch')", [otherBranchId,tenantId]);
   await adminPool.query("INSERT INTO users (id,email,password_hash,display_name) VALUES ($1,$2,$3,'Integration Owner')", [userId,email,passwordHash]);
   await adminPool.query("INSERT INTO memberships (tenant_id,user_id,branch_id,role) VALUES ($1,$2,NULL,'OWNER')", [tenantId,userId]);
 
@@ -53,6 +51,14 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     assert.equal(login.status,200);
     const cookie = login.headers.get("set-cookie")?.split(";")[0];
     assert.ok(cookie);
+
+    const branchResponse = await fetch(base+"/api/branches",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({code:"SECOND",name:"Second Branch"})
+    });
+    const branchText = await branchResponse.text();
+    assert.equal(branchResponse.status,201,branchText);
+    const otherBranchId = JSON.parse(branchText).branch.id;
 
     const contextsResponse = await fetch(base+"/api/auth/contexts",{headers:{cookie}});
     assert.equal(contextsResponse.status,200);
