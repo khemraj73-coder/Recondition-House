@@ -18,3 +18,13 @@ test("Recondition House preview clearly warns against real data", async () => {
   assert.match(html, /no login, server database, encryption, backup or multi-user access/i);
   assert.match(html, /Do not enter real customer or employee information/i);
 });
+
+test("Recondition House preview includes persistent Nepali and English localization", async () => {
+  const html = await readFile(htmlUrl, "utf8");
+  assert.match(html, /id="languageToggle"/);
+  assert.match(html, /localStorage\.getItem\("recondition-house-language"\)/);
+  assert.match(html, /localStorage\.setItem\("recondition-house-language"/);
+  assert.match(html, /"Dashboard":"ड्यासबोर्ड"/);
+  assert.match(html, /"Vehicle type":"सवारीको प्रकार"/);
+  assert.match(html, /createTreeWalker/);
+});
