@@ -46,3 +46,17 @@ test("rejects double sale, duplicate attendance and invalid employee codes", () 
   store.sellAsset({ assetId: bike.id, salePriceMinor: 12000, idempotencyKey: "s1" });
   assert.throws(() => store.sellAsset({ assetId: bike.id, salePriceMinor: 13000, idempotencyKey: "s2" }), /already sold/);
 });
+
+test("rejects impossible calendar dates and invalid payroll months", () => {
+  const store = new ReconditionHouseStore();
+  const staff = store.addStaff({ employeeCode: "DATE-01", fullName: "Date Test", role: "ADMIN" });
+  assert.throws(() => store.recordAttendance({ staffId: staff.id, date: "2026-02-31", status: "PRESENT" }), /real calendar date/);
+  assert.throws(() => store.runPayroll({ staffId: staff.id, period: "2026-13" }), /valid YYYY-MM/);
+});
+
+test("rejects helmet stock quantity and receipt-value overflow", () => {
+  const store = new ReconditionHouseStore();
+  store.addHelmetStock({ sku: "OVERFLOW", name: "Test Helmet", quantity: Number.MAX_SAFE_INTEGER, unitCostMinor: 0, unitPriceMinor: 0 });
+  assert.throws(() => store.addHelmetStock({ sku: "OVERFLOW", name: "Test Helmet", quantity: 1, unitCostMinor: 0, unitPriceMinor: 0 }), /stock exceeds supported range/);
+  assert.throws(() => store.addHelmetStock({ sku: "VALUE", name: "Expensive Helmet", quantity: 2, unitCostMinor: Number.MAX_SAFE_INTEGER, unitPriceMinor: 1 }), /receipt value exceeds supported range/);
+});
