@@ -48,6 +48,27 @@ export class PostgresReconditionHouseRepository {
     this.pool = pool;
   }
 
+  async listAssets(context) {
+    const branchId = branchFrom(context);
+    return withTenantTransaction(this.pool, context, async ({ client, tenantId, membership }) => {
+      if (membership.branch_id && membership.branch_id !== branchId) {
+        throw fail("BRANCH_ACCESS_DENIED", "User is not a member of the selected branch", 403);
+      }
+      const result = await client.query(
+        `SELECT id, branch_id, asset_type, title, make, model, model_year, color,
+                condition, chassis_number, engine_number, registration_number,
+                serial_number, purchase_cost_minor, repair_cost_minor, currency,
+                status, seller_name, purchase_reference, acquired_at, sold_at
+           FROM assets
+          WHERE tenant_id=$1 AND branch_id=$2
+          ORDER BY acquired_at DESC, id DESC
+          LIMIT 500`,
+        [tenantId, branchId]
+      );
+      return result.rows;
+    });
+  }
+
   async acquireAsset(context, input = {}) {
     const branchId = branchFrom(context);
     const type = required(input.type, "type").toUpperCase();
