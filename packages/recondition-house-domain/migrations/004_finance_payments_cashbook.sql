@@ -11,6 +11,7 @@ CREATE TABLE sale_payments (
   branch_id uuid NOT NULL,
   sale_id uuid NOT NULL,
   idempotency_key text NOT NULL,
+  request_fingerprint text NOT NULL,
   amount_minor bigint NOT NULL CHECK (amount_minor > 0),
   currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
   payment_method text NOT NULL CHECK (payment_method IN ('CASH','BANK_TRANSFER','CARD','WALLET')),
