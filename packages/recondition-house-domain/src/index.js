@@ -166,7 +166,7 @@ export class ReconditionHouseStore {
     if (!staff) throw new DomainError("STAFF_NOT_FOUND", "Staff member not found", 404);
     if (staff.status !== "ACTIVE") throw new DomainError("STAFF_INACTIVE", "Attendance cannot be recorded for inactive staff");
     const date = required(input.date, "date");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new DomainError("INVALID_DATE", "Date must use YYYY-MM-DD");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(date + "T00:00:00.000Z").toISOString().slice(0, 10) !== date) throw new DomainError("INVALID_DATE", "Date must be a real calendar date in YYYY-MM-DD format");
     const status = required(input.status, "status").toUpperCase();
     if (!["PRESENT", "ABSENT", "LEAVE", "HALF_DAY", "OFF"].includes(status)) throw new DomainError("INVALID_ATTENDANCE_STATUS", "Unsupported attendance status");
     const key = staff.id + ":" + date;
@@ -180,7 +180,7 @@ export class ReconditionHouseStore {
     const staff = this.#staff.get(required(input.staffId, "staffId"));
     if (!staff) throw new DomainError("STAFF_NOT_FOUND", "Staff member not found", 404);
     const period = required(input.period, "period");
-    if (!/^\d{4}-\d{2}$/.test(period)) throw new DomainError("INVALID_PERIOD", "Payroll period must use YYYY-MM");
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new DomainError("INVALID_PERIOD", "Payroll period must use a valid YYYY-MM month");
     const key = staff.id + ":" + period;
     if (this.#payroll.has(key)) throw new DomainError("PAYROLL_EXISTS", "Payroll already exists for this staff member and period");
     const bonusMinor = positive(input.bonusMinor ?? 0, "bonusMinor", true);
