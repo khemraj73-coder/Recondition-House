@@ -42,5 +42,7 @@ jobs:
         run: npm test
       - name: Apply PostgreSQL schema
         run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/001_initial_schema.sql
+      - name: Apply sales idempotency migration
+        run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/migrations/002_sales_idempotency_fingerprint.sql
       - name: Verify tenant isolation with non-owner database role
         run: psql -v ON_ERROR_STOP=1 -f packages/recondition-house-domain/test/postgres-rls.integration.sql
