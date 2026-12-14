@@ -88,8 +88,11 @@ export class ReconditionHouseStore {
     const unitCostMinor = positive(input.unitCostMinor, "unitCostMinor", true);
     const unitPriceMinor = positive(input.unitPriceMinor, "unitPriceMinor", true);
     const code = currency(input.currency || "NPR");
+    const receiptValueMinor = quantity * unitCostMinor;
+    if (!Number.isSafeInteger(receiptValueMinor)) throw new DomainError("AMOUNT_OVERFLOW", "Helmet receipt value exceeds supported range");
     const existing = this.#accessories.get(sku);
     if (existing && existing.currency !== code) throw new DomainError("CURRENCY_MISMATCH", "SKU currency cannot be changed");
+    if (existing && !Number.isSafeInteger(existing.quantity + quantity)) throw new DomainError("QUANTITY_OVERFLOW", "Helmet stock exceeds supported range");
     const product = existing || { id: this.#id("ACC"), sku, name, quantity: 0, unitCostMinor, unitPriceMinor, currency: code };
     product.quantity += quantity;
     product.name = name;
