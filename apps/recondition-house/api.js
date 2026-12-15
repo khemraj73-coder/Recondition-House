@@ -321,6 +321,47 @@ export function createApiHandler({ pool, bootstrapKey, secureCookies = process.e
         json(res, 200, { sales: await repository.listFinanceSales(context) });
         return true;
       }
+      const printMatch = path.match(/^\/api\/finance\/sales\/([0-9a-f-]{36})\/(invoice|receipt)$/i);
+      if (req.method === "GET" && printMatch) {
+        if (!["OWNER","ADMIN","MANAGER","SALES","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;
+        const saleId = printMatch[1];
+        const document = await withTenantTransaction(pool, context, async ({ client, tenantId, membership }) => {
+          if (membership.branch_id && membership.branch_id !== context.branchId) return null;
+          const found = await client.query(
+            `SELECT s.id, s.sale_number, s.currency, s.subtotal_minor, s.discount_minor, s.total_minor,
+                    s.paid_minor, s.buyer_name, s.status, s.created_at,
+                    b.name AS branch_name, b.code AS branch_code, t.legal_name AS business_name,
+                    c.full_name AS customer_name, c.phone AS customer_phone,
+                    c.email AS customer_email, c.address AS customer_address
+               FROM sales s
+               JOIN branches b ON b.tenant_id=s.tenant_id AND b.id=s.branch_id
+               JOIN tenants t ON t.id=s.tenant_id
+               LEFT JOIN customers c ON c.tenant_id=s.tenant_id AND c.id=s.customer_id
+              WHERE s.tenant_id=$1 AND s.branch_id=$2 AND s.id=$3 LIMIT 1`,
+            [tenantId, context.branchId, saleId]);
+          if (!found.rows[0]) return null;
+          const [lines, payments, refunds] = await Promise.all([
+            client.query(
+              `SELECT description, quantity, unit_price_minor, line_total_minor
+                 FROM sale_lines WHERE tenant_id=$1 AND sale_id=$2 ORDER BY id`,
+              [tenantId, saleId]),
+            client.query(
+              `SELECT id, amount_minor, currency, payment_method, reference, created_at
+                 FROM sale_payments WHERE tenant_id=$1 AND branch_id=$2 AND sale_id=$3
+                ORDER BY created_at, id`,
+              [tenantId, context.branchId, saleId]),
+            client.query(
+              `SELECT id, amount_minor, currency, payment_method, reason, reference, created_at
+                 FROM sale_refunds WHERE tenant_id=$1 AND branch_id=$2 AND sale_id=$3
+                ORDER BY created_at, id`,
+              [tenantId, context.branchId, saleId])
+          ]);
+          return { sale: found.rows[0], lines: lines.rows, payments: payments.rows, refunds: refunds.rows };
+        });
+        if (!document) return json(res, 404, { error: "Sale not found in the selected branch", code: "SALE_NOT_FOUND" }), true;
+        json(res, 200, { documentType: printMatch[2], ...document });
+        return true;
+      }
       const paymentMatch = path.match(/^\/api\/finance\/sales\/([0-9a-f-]{36})\/payments$/i);
       if (req.method === "POST" && paymentMatch) {
         if (!["OWNER","ADMIN","MANAGER","SALES","ACCOUNTANT"].includes(session.role)) return json(res, 403, { error: "Insufficient role", code: "FORBIDDEN" }), true;

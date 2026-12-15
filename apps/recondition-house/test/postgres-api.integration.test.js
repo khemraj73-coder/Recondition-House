@@ -155,6 +155,36 @@ test("authenticated API persists and sells a vehicle through non-owner RLS role"
     });
     assert.equal(refundReplay.status,201);
     assert.equal((await refundReplay.json()).refund.replayed,true);
+    const invoiceDocument = await fetch(base + "/api/finance/sales/" + saleId + "/invoice", {headers:{cookie}});
+    assert.equal(invoiceDocument.status,200);
+    const invoiceBody = await invoiceDocument.json();
+    assert.equal(invoiceBody.documentType,"invoice");
+    assert.equal(invoiceBody.sale.sale_number,"RH-MAIN-000001");
+    assert.equal(invoiceBody.sale.business_name,"API Integration Tenant");
+    assert.equal(invoiceBody.sale.customer_name,"Finance Test Customer");
+    assert.equal(invoiceBody.lines.length,1);
+    assert.equal(invoiceBody.lines[0].description,"Integration Honda");
+    assert.equal(invoiceBody.payments.length,2);
+    assert.equal(invoiceBody.refunds.length,1);
+    const receiptDocument = await fetch(base + "/api/finance/sales/" + saleId + "/receipt", {headers:{cookie}});
+    assert.equal(receiptDocument.status,200);
+    const receiptBody = await receiptDocument.json();
+    assert.equal(receiptBody.documentType,"receipt");
+    assert.equal(receiptBody.payments.length,2);
+    const otherBranchInvoice = await fetch(base + "/api/finance/sales/" + saleId + "/invoice", {headers:{cookie}});
+    assert.equal(otherBranchInvoice.status,200);
+    const branchSwitchForDocument = await fetch(base+"/api/auth/context",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({tenantId,branchId:otherBranchId})
+    });
+    assert.equal(branchSwitchForDocument.status,200);
+    const hiddenInvoice = await fetch(base + "/api/finance/sales/" + saleId + "/invoice", {headers:{cookie}});
+    assert.equal(hiddenInvoice.status,404);
+    const switchBackForDocument = await fetch(base+"/api/auth/context",{
+      method:"POST",headers:{"content-type":"application/json",cookie},
+      body:JSON.stringify({tenantId,branchId})
+    });
+    assert.equal(switchBackForDocument.status,200);
     const excessRefund = await fetch(base + "/api/finance/sales/" + saleId + "/refunds", {
       method:"POST", headers:{"content-type":"application/json",cookie},
       body:JSON.stringify({amountMinor:60001,paymentMethod:"CASH",reason:"Too much",idempotencyKey:"excess-refund-"+randomUUID()})
