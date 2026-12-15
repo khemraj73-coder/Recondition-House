@@ -13,3 +13,13 @@ test("PostgreSQL baseline includes tenant-scoped entities and row-level security
   assert.match(sql, /UNIQUE \(tenant_id, idempotency_key\)/i);
   assert.match(sql, /UNIQUE \(tenant_id, staff_id, attendance_date\)/i);
 });
+
+test("branch list performance migration adds tenant-scoped ordering indexes", async () => {
+  const sql = await readFile(new URL("../migrations/007_branch_list_performance_indexes.sql", import.meta.url), "utf8");
+  assert.match(sql, /assets_tenant_branch_acquired_idx/i);
+  assert.match(sql, /inventory_movements_tenant_branch_recent_idx/i);
+  assert.match(sql, /sales_tenant_branch_recent_idx/i);
+  assert.match(sql, /ON assets \(tenant_id, branch_id, acquired_at DESC, id DESC\)/i);
+  assert.match(sql, /ON inventory_movements \(tenant_id, branch_id, created_at DESC\)/i);
+  assert.match(sql, /ON sales \(tenant_id, branch_id, created_at DESC\)/i);
+});
